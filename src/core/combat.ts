@@ -1,0 +1,327 @@
+import { launch } from './boat';
+import { isUnder } from './dive';
+import { hitsObstacle, hullDistance } from './collide';
+import { clamp, lerp, seededRandom } from './math';
+import type { BoatInput, BoatState, Cause, Crate, GameEvent, ItemType, Mine, Shot, Torpedo } from './types';
+import type { World } from './world';
+
+const TURN = Math.PI * 2;
+const DEG = Math.PI / 180;
+const wrap = (a: number) => a - TURN * Math.round(a / TURN);
+
+/** Everything a shot, ram or bot may aim at. */
+export const canBeHit = (b: BoatState) => !b.sunk && !isUnder(b);
+
+/** Which item a crate holds depends only on the match seed, so everyone sees the same crates. */
+export function crateItem(w: World, id: number, taken: number): ItemType {
+  const { items } = w.config.combat.crates;
+  return items[Math.floor(seededRandom(w.seed ^ (id * 7919 + taken * 104729 + 17))() * items.length)]!;
+}
+
+/** Takes health off a boat, and sinks it at zero. `by` is -1 when nobody is to blame. */
+export function hurt(w: World, b: BoatState, amount: number, by: number, cause: Cause, events: GameEvent[]): void {
+  if (b.sunk) return;
+  const at = { boat: b.id, x: b.x, z: b.z };
+  if (b.safeFor > 0) {
+    events.push({ ...at, type: 'protected', y: b.y });
+    return;
+  }
+  const dealt = Math.min(b.health, Math.round(amount));
+  b.health -= dealt;
+  if (by >= 0 && by !== b.id) {
+    b.lastHitBy = by;
+    b.lastHitAge = 0;
+  }
+  events.push({ ...at, type: 'hit', by, amount: dealt, cause, y: b.y });
+  if (b.health > 0) return;
+
+  // If nobody did it directly, the last enemy to do damage gets the point.
+  const credit = b.lastHitBy >= 0 && b.lastHitAge <= w.config.combat.creditTime ? b.lastHitBy : -1;
+  const winner = w.boats.find((o) => o.id === credit);
+  if (winner) winner.sinks++;
+  b.deaths++;
+  b.sunk = true;
+  b.respawnIn = w.config.combat.respawn.delay;
+  b.item = null;
+  b.drifting = false;
+  b.boostTime = 0;
+  events.push({ ...at, type: 'sink', by: credit, cause });
+}
+
+/** Pushes a boat away from a point, and into the air if it is on the surface. */
+function shove(b: BoatState, x: number, z: number, speed: number, lift: number, mass: number, events: GameEvent[]): void {
+  if (b.sunk || b.safeFor > 0) return;
+  const dx = b.x - x, dz = b.z - z, d = Math.hypot(dx, dz);
+  const nx = d > 0.1 ? dx / d : Math.cos(b.heading), nz = d > 0.1 ? dz / d : -Math.sin(b.heading);
+  b.vx += (nx * speed) / mass;
+  b.vz += (nz * speed) / mass;
+  if (!b.airborne && b.divePhase === 'surface') launch(b, lift / mass, events);
+}
+
+/** Where to point to hit a moving boat. */
+export function leadPoint(fromX: number, fromZ: number, target: { x: number; z: number; vx: number; vz: number }, speed: number): { x: number; z: number; time: number } {
+  let time = 0, x = target.x, z = target.z;
+  for (let i = 0; i < 3; i++) {
+    time = Math.hypot(x - fromX, z - fromZ) / speed;
+    x = target.x + target.vx * time;
+    z = target.z + target.vz * time;
+  }
+  return { x, z, time };
+}
+
+/** The enemy that light aim assist would pick right now. The HUD marks the same one. */
+export function aimTarget(w: World, me: BoatState): { boat: BoatState; turn: number } | null {
+  const c = w.config.combat.cannon;
+  let best: { boat: BoatState; turn: number } | null = null;
+  for (const o of w.boats) {
+    if (o.id === me.id || !canBeHit(o) || Math.hypot(o.x - me.x, o.z - me.z) > c.range + c.muzzleForward) continue;
+    const p = leadPoint(me.x, me.z, o, c.speed);
+    const turn = wrap(Math.atan2(p.x - me.x, p.z - me.z) - me.heading);
+    if (Math.abs(turn) <= c.assistAngle * DEG && (!best || Math.abs(turn) < Math.abs(best.turn))) best = { boat: o, turn };
+  }
+  return best;
+}
+
+function fire(w: World, b: BoatState, events: GameEvent[]): void {
+  const c = w.config.combat.cannon;
+  b.reload = c.reload;
+  b.safeFor = 0;
+  const target = aimTarget(w, b);
+  const heading = b.heading + (target ? clamp(target.turn, -c.assistTurn * DEG, c.assistTurn * DEG) : 0);
+  const sin = Math.sin(heading), cos = Math.cos(heading);
+  const x = b.x + Math.sin(b.heading) * c.muzzleForward;
+  const z = b.z + Math.cos(b.heading) * c.muzzleForward;
+  const y = b.y + c.muzzleUp;
+  // A shallow arc to the target at water level, or to the water at full range. Assist
+  // never aims up, so jumping off a wave takes a boat over the shot.
+  const distance = target ? clamp(Math.hypot(target.boat.x - x, target.boat.z - z), 2, c.range) : c.range;
+  const goal = w.seaHeightAt(x + sin * distance, z + cos * distance) + (target ? 0.8 : 0);
+  const t = distance / c.speed;
+  w.shots.push({ id: w.nextId++, by: b.id, x, y, z, vx: sin * c.speed, vy: (goal - y) / t + 0.5 * c.gravity * t, vz: cos * c.speed, left: c.range });
+  events.push({ boat: b.id, x, z, type: 'fire', y, heading });
+}
+
+function dropItem(w: World, b: BoatState, events: GameEvent[]): void {
+  const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+  b.safeFor = 0;
+  if (b.item === 'torpedo') {
+    const x = b.x + sin * 4.5, z = b.z + cos * 4.5;
+    w.torpedoes.push({ id: w.nextId++, by: b.id, x, z, heading: b.heading, left: w.config.combat.torpedo.range });
+    events.push({ boat: b.id, x, z, type: 'torpedoFire', heading: b.heading });
+  } else {
+    const m = w.config.combat.mines;
+    for (let i = 0; i < m.count; i++) {
+      const side = (i - (m.count - 1) / 2) * m.spacing;
+      const x = b.x - sin * m.behind + cos * side, z = b.z - cos * m.behind - sin * side;
+      if (w.depthAt(x, z) < 0.5 || hitsObstacle(w.config.map, x, z, 0.5, 'boats')) continue;
+      w.mines.push({ id: w.nextId++, by: b.id, x, z, age: 0 });
+      events.push({ boat: b.id, x, z, type: 'mineDrop' });
+    }
+  }
+  b.item = null;
+}
+
+/** Cannon, items and crates for one boat. All of them are blocked underwater. */
+export function stepWeapons(w: World, b: BoatState, input: BoatInput, dt: number, events: GameEvent[]): void {
+  b.reload = Math.max(0, b.reload - dt);
+  b.safeFor = Math.max(0, b.safeFor - dt);
+  b.ramGrace = Math.max(0, b.ramGrace - dt);
+  b.lastHitAge += dt;
+  const pressed = input.item && !b.itemHeld;
+  b.itemHeld = input.item;
+  if (isUnder(b)) return;
+  if (input.fire && b.reload <= 1e-6) fire(w, b, events);
+  if (pressed && b.item) dropItem(w, b, events);
+  if (b.item) return;
+  const { reach } = w.config.combat.crates;
+  for (const c of w.crates) {
+    if (c.returnsIn > 0 || b.y - w.seaHeightAt(c.x, c.z) > 2.5 || hullDistance(b, c.x, c.z, w.config.handling) > reach) continue;
+    b.item = c.item;
+    c.returnsIn = w.config.combat.crates.returnTime;
+    c.taken++;
+    events.push({ boat: b.id, x: c.x, z: c.z, type: 'pickup', item: c.item });
+    return;
+  }
+}
+
+/** A boat that comes up under an enemy hurts it and throws it aside. */
+export function surfaceStrike(w: World, b: BoatState, events: GameEvent[]): void {
+  const s = w.config.combat.surfacing, h = w.config.handling;
+  for (const o of w.boats) {
+    if (o.id === b.id || !canBeHit(o) || o.y - b.y > 3) continue;
+    const near = Math.min(...[-1, 0, 1].map((k) => hullDistance(o, b.x + Math.sin(b.heading) * h.hullOffset * k, b.z + Math.cos(b.heading) * h.hullOffset * k, h)));
+    if (near > h.hullRadius + s.reach) continue;
+    // The strike replaces the crash that would follow from the overlap.
+    b.ramGrace = o.ramGrace = Math.max(o.ramGrace, w.config.combat.ram.grace);
+    shove(o, b.x, b.z, s.shove, s.lift, w.config.boats[o.type].mass, events);
+    hurt(w, o, s.damage, b.id, 'surfacing', events);
+  }
+}
+
+/** The closest pair of points on the centre lines of two hulls. */
+function closest(a: BoatState, b: BoatState, reach: number): { nx: number; nz: number; d: number } {
+  let best = { nx: 0, nz: 0, d: Infinity };
+  const test = (p: BoatState, q: BoatState, sign: number) => {
+    const sin = Math.sin(q.heading), cos = Math.cos(q.heading);
+    for (const end of [-1, 0, 1]) {
+      const px = p.x + Math.sin(p.heading) * reach * end, pz = p.z + Math.cos(p.heading) * reach * end;
+      const along = clamp((px - q.x) * sin + (pz - q.z) * cos, -reach, reach);
+      const dx = q.x + sin * along - px, dz = q.z + cos * along - pz, d = Math.hypot(dx, dz);
+      if (d < best.d) best = d > 1e-3 ? { nx: (dx / d) * sign, nz: (dz / d) * sign, d } : { nx: Math.sin(a.heading), nz: Math.cos(a.heading), d };
+    }
+  };
+  test(a, b, 1);
+  test(b, a, -1);
+  return best;
+}
+
+/** Boats push each other apart, and fast hits with the bow do damage. */
+export function stepRams(w: World, events: GameEvent[]): void {
+  const r = w.config.combat.ram, h = w.config.handling;
+  for (let i = 0; i < w.boats.length; i++) {
+    for (let j = i + 1; j < w.boats.length; j++) {
+      const a = w.boats[i]!, b = w.boats[j]!;
+      if (!canBeHit(a) || !canBeHit(b) || Math.abs(a.y - b.y) > 2 || Math.hypot(a.x - b.x, a.z - b.z) > 10) continue;
+      const { nx, nz, d } = closest(a, b, h.hullOffset);
+      const overlap = h.hullRadius * 2 - d;
+      if (overlap <= 0) continue;
+
+      const sa = w.config.boats[a.type], sb = w.config.boats[b.type];
+      const share = sb.mass / (sa.mass + sb.mass);
+      const move = Math.min(overlap, 0.6);
+      a.x -= nx * move * share; a.z -= nz * move * share;
+      b.x += nx * move * (1 - share); b.z += nz * move * (1 - share);
+
+      const ownA = a.vx * nx + a.vz * nz, ownB = -(b.vx * nx + b.vz * nz);
+      const closing = ownA + ownB;
+      if (closing <= 0) continue;
+      const push = ((1 + r.bounce) * closing) / (1 / sa.mass + 1 / sb.mass);
+      a.vx -= (nx * push) / sa.mass; a.vz -= (nz * push) / sa.mass;
+      b.vx += (nx * push) / sb.mass; b.vz += (nz * push) / sb.mass;
+      if (closing < 3) continue;
+
+      const bowA = Math.sin(a.heading) * nx + Math.cos(a.heading) * nz > 0.5 && ownA > closing * 0.35;
+      const bowB = Math.sin(b.heading) * nx + Math.cos(b.heading) * nz < -0.5 && ownB > closing * 0.35;
+      const aRams = bowA || (!bowB && ownA >= ownB);
+      const rammer = aRams ? a : b, victim = aRams ? b : a;
+      events.push({ boat: rammer.id, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, type: 'ram', other: victim.id, impact: closing });
+      if (closing < r.minSpeed || a.ramGrace > 0 || b.ramGrace > 0) continue;
+      a.ramGrace = b.ramGrace = r.grace;
+      // A protected boat can neither take nor give ram damage.
+      if (a.safeFor > 0 || b.safeFor > 0) continue;
+      const base = lerp(r.minDamage, r.maxDamage, clamp((closing - r.minSpeed) / (r.fullSpeed - r.minSpeed), 0, 1));
+      const from = (o: BoatState) => base * w.config.boats[o.type].ramDamage;
+      const back = bowA && bowB ? from(victim) : from(rammer) * r.returned;
+      const dealt = from(rammer);
+      hurt(w, victim, dealt, rammer.id, 'ram', events);
+      hurt(w, rammer, back, victim.id, 'ram', events);
+    }
+  }
+}
+
+function explodeMine(w: World, m: Mine, events: GameEvent[]): void {
+  const c = w.config.combat.mines;
+  w.mines = w.mines.filter((o) => o !== m);
+  events.push({ boat: m.by, x: m.x, z: m.z, type: 'explode', kind: 'mine' });
+  for (const b of w.boats) {
+    if (b.sunk || b.id === m.by || b.y - w.seaHeightAt(m.x, m.z) > c.jumpHeight + 2) continue;
+    if (hullDistance(b, m.x, m.z, w.config.handling) - w.config.handling.hullRadius > c.blast) continue;
+    shove(b, m.x, m.z, c.shove, c.lift, w.config.boats[b.type].mass, events);
+    hurt(w, b, c.damage, m.by, 'mine', events);
+  }
+}
+
+const SUBSTEPS = 4;
+
+export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void {
+  const { cannon, torpedo, mines } = w.config.combat;
+  const { map, handling: h } = w.config;
+  const step = dt / SUBSTEPS;
+
+  const flies = (s: Shot): boolean => {
+    for (let i = 0; i < SUBSTEPS; i++) {
+      s.vy -= cannon.gravity * step;
+      s.x += s.vx * step; s.y += s.vy * step; s.z += s.vz * step;
+      s.left -= cannon.speed * step;
+      for (const b of w.boats) {
+        if (b.id === s.by || !canBeHit(b) || s.y < b.y - 0.9 || s.y > b.y + 2.4) continue;
+        if (hullDistance(b, s.x, s.z, h) > h.hullRadius + cannon.hitRadius) continue;
+        hurt(w, b, cannon.damage, s.by, 'cannon', events);
+        return false;
+      }
+      const sea = w.seaHeightAt(s.x, s.z);
+      const mine = s.y < sea + 2.2 && w.mines.find((m) => Math.hypot(m.x - s.x, m.z - s.z) < mines.shotRadius);
+      if (mine) { explodeMine(w, mine, events); return false; }
+      if (-w.depthAt(s.x, s.z) > s.y || hitsObstacle(map, s.x, s.z, 0, 'shots')) {
+        events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotBlocked', y: s.y });
+        return false;
+      }
+      // Shells skim through small crests, so waves give cover but do not eat every shot.
+      if (s.left <= 0 || s.y < sea - 1) {
+        events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotSplash' });
+        return false;
+      }
+    }
+    return true;
+  };
+  w.shots = w.shots.filter(flies);
+
+  const runs = (t: Torpedo): boolean => {
+    for (let i = 0; i < SUBSTEPS; i++) {
+      t.x += Math.sin(t.heading) * torpedo.speed * step;
+      t.z += Math.cos(t.heading) * torpedo.speed * step;
+      t.left -= torpedo.speed * step;
+      const hit = w.boats.find((b) => b.id !== t.by && !b.sunk && b.y - w.seaHeightAt(t.x, t.z) < torpedo.jumpHeight
+        && hullDistance(b, t.x, t.z, h) < h.hullRadius + torpedo.hitRadius);
+      if (hit) {
+        events.push({ boat: t.by, x: t.x, z: t.z, type: 'explode', kind: 'torpedo' });
+        shove(hit, t.x, t.z, torpedo.shove, torpedo.lift, w.config.boats[hit.type].mass, events);
+        hurt(w, hit, torpedo.damage, t.by, 'torpedo', events);
+        return false;
+      }
+      if (t.left <= 0 || w.depthAt(t.x, t.z) < torpedo.minDepth || hitsObstacle(map, t.x, t.z, 0, 'divers')) {
+        events.push({ boat: t.by, x: t.x, z: t.z, type: 'explode', kind: 'torpedo' });
+        return false;
+      }
+    }
+    return true;
+  };
+  w.torpedoes = w.torpedoes.filter(runs);
+
+  for (const m of [...w.mines]) {
+    if (!w.mines.includes(m)) continue;
+    m.age += dt;
+    if (m.age > mines.life) { w.mines = w.mines.filter((o) => o !== m); continue; }
+    if (m.age < mines.armTime) continue;
+    const near = w.boats.some((b) => b.id !== m.by && !b.sunk && b.safeFor <= 0 && b.y - w.seaHeightAt(m.x, m.z) < mines.jumpHeight
+      && hullDistance(b, m.x, m.z, h) < h.hullRadius + mines.trigger);
+    if (near) explodeMine(w, m, events);
+  }
+}
+
+export function stepCrates(w: World, dt: number, events: GameEvent[]): void {
+  for (const c of w.crates) {
+    if (c.returnsIn <= 0) continue;
+    c.returnsIn -= dt;
+    if (c.returnsIn > 1e-6) continue;
+    c.returnsIn = 0;
+    c.item = crateItem(w, c.id, c.taken);
+    events.push({ boat: -1, x: c.x, z: c.z, type: 'crateBack', crate: c.id });
+  }
+}
+
+export function makeCrates(w: World): Crate[] {
+  return w.config.map.crates.map((c, id) => ({ id, ...c, item: crateItem(w, id, 0), returnsIn: 0, taken: 0 }));
+}
+
+/** The place furthest from any living enemy. */
+export function safestSpawn(w: World, id: number): { x: number; z: number; heading: number } {
+  const { spawn, spawns } = w.config.map;
+  const others = w.boats.filter((b) => b.id !== id && !b.sunk);
+  let best = spawn, room = -1;
+  for (const s of spawns) {
+    const near = Math.min(1e6, ...others.map((o) => Math.hypot(o.x - s.x, o.z - s.z)), ...w.mines.map((m) => Math.hypot(m.x - s.x, m.z - s.z) * 3));
+    if (near > room) { room = near; best = { ...s, heading: Math.atan2(-s.x, -s.z) }; }
+  }
+  return best;
+}

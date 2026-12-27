@@ -1,0 +1,14 @@
+{
+  "count": 7,
+  "maxBoats": 8,
+  "skill": 0.55,
+  "thinkTime": 0.16,
+  "memory": 5,
+  "aimWobble": 9,
+  "fireAngle": 7,
+  "styles": {
+    "chaser":    { "ram": 1.0, "crate": 0.35, "dive": 0.45, "ambush": 0.15, "keep": 0 },
+    "ambusher":  { "ram": 0.5, "crate": 0.7,  "dive": 0.8,  "ambush": 0.9,  "keep": 14 },
+    "collector": { "ram": 0.3, "crate": 1.0,  "dive": 0.55, "ambush": 0.3,  "keep": 20 }
+  }
+}

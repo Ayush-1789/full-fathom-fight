@@ -1,0 +1,364 @@
+import * as THREE from 'three';
+import { isUnder, showsBubbles } from '../core/dive';
+import { clamp } from '../core/math';
+import type { BoatState, GameEvent } from '../core/types';
+import type { World } from '../core/world';
+import type { Frame } from '../session/localSession';
+import type { FoamField } from './foamField';
+import { Look, Particles, type ParticleOptions } from './particles';
+import type { Water } from './water';
+
+const HOT = [9, 3.2, 0.7] as const;
+const COLD = [0.8, 3.6, 9] as const;
+const FLASH = [1.5, 1.5, 1.5] as const;
+const FIRE = [1, 1, 1] as const;
+const DARK = [0.045, 0.045, 0.05] as const;
+const GREY = [0.26, 0.27, 0.29] as const;
+const rnd = (a = 1) => (Math.random() * 2 - 1) * a;
+
+/** A bit of foam pushed outwards by the hull. Many together make the V of a wake. */
+interface Ripple { x: number; z: number; vx: number; vz: number; age: number; strength: number }
+const RIPPLE_LIFE = 1.5;
+
+interface Ring { x: number; z: number; age: number; life: number; from: number; to: number; strength: number }
+interface Trail { x: number; z: number; carry: number; spray: number }
+
+/** Turns boat movement and core events into foam, rings, fire and spray. */
+export class Effects {
+  readonly particles = new Particles();
+  /** One light that jumps to the newest flash, so explosions light up nearby boats. */
+  readonly light = new THREE.PointLight('#ff9b4a', 0, 60, 1.6);
+  private readonly rings: Ring[] = [];
+  private readonly ripples: Ripple[] = [];
+  private readonly trails = new Map<number, Trail>();
+
+  constructor(private readonly world: World, private readonly foam: FoamField, private readonly water: Water) {}
+
+  /** Forgets where boats were, so a new fight draws no wake across the bay. */
+  reset(): void {
+    this.trails.clear();
+    this.ripples.length = this.rings.length = 0;
+  }
+
+  private flash(x: number, y: number, z: number, power: number): void {
+    if (power < this.light.intensity) return;
+    this.light.position.set(x, y + 1.2, z);
+    this.light.intensity = power;
+  }
+
+  /** A splash: heavy drops that fall back and mist that hangs in the air. */
+  private burst(x: number, z: number, power: number, out: number, up: number, vx = 0, vz = 0, from = 1.4): void {
+    const y = this.world.seaHeightAt(x, z);
+    for (let i = 0; i < 34 * power; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = out * (0.3 + Math.random() * 0.9);
+      this.particles.spawn({
+        look: Look.Spray, x: x + Math.sin(a) * from, y: y + 0.1, z: z + Math.cos(a) * from,
+        vx: Math.sin(a) * r + vx, vy: up * (0.35 + Math.random() * 0.8), vz: Math.cos(a) * r + vz,
+        size: 0.35 + Math.random() * 0.5 * Math.min(1.5, power), grow: 0.9, life: 0.8 + Math.random() * 0.7, alpha: 0.9, floor: y,
+      });
+    }
+    for (let i = 0; i < 14 * power; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.spawn({
+        look: Look.Mist, x: x + Math.sin(a) * 1.5, y: y + 0.6, z: z + Math.cos(a) * 1.5,
+        vx: Math.sin(a) * out * 0.5 + vx * 0.7, vy: up * (0.15 + Math.random() * 0.35), vz: Math.cos(a) * out * 0.5 + vz * 0.7,
+        size: 1 + Math.random(), grow: 2.2, life: 1 + Math.random() * 0.8, alpha: 0.3, gravity: 3, drag: 1.4,
+      });
+    }
+  }
+
+  private sparks(x: number, y: number, z: number, count: number, speed: number, size = 0.05): void {
+    for (let i = 0; i < count; i++) {
+      this.particles.spawn({ look: Look.Spark, x, y, z, vx: rnd(speed), vy: Math.random() * speed * 0.9, vz: rnd(speed), size, life: 0.4 + Math.random() * 0.6, color: HOT });
+    }
+  }
+
+  private explosion(x: number, y: number, z: number, size: number): void {
+    const { particles } = this;
+    for (let i = 0; i < 9 + 7 * size; i++) {
+      const a = Math.random() * 6.283, r = Math.random() * 3.4 * size;
+      particles.spawn({
+        look: Look.Fire, x: x + rnd(0.5 * size), y: y + 0.3 + Math.random() * size * 0.7, z: z + rnd(0.5 * size),
+        vx: Math.sin(a) * r, vy: 1.5 + Math.random() * 4 * size, vz: Math.cos(a) * r,
+        size: (0.7 + Math.random() * 0.8) * size, grow: 2.6 * size, life: 0.45 + Math.random() * 0.45, color: FIRE, gravity: -1.5, drag: 2.6,
+      });
+    }
+    for (let i = 0; i < 8 * size; i++) {
+      const a = Math.random() * 6.283, r = Math.random() * 2.2 * size;
+      particles.spawn({
+        look: Look.Smoke, x: x + rnd(0.6 * size), y: y + 0.8 * size, z: z + rnd(0.6 * size),
+        vx: Math.sin(a) * r, vy: 1.6 + Math.random() * 2.6 * size, vz: Math.cos(a) * r,
+        size: (0.8 + Math.random() * 0.7) * size, grow: 1.7 * size, life: 1.5 + Math.random() * 1.5, alpha: 0.62, color: DARK, gravity: -0.8, drag: 1.5,
+      });
+    }
+    this.sparks(x, y + 0.5, z, 20 * size, 11 + 5 * size, 0.055);
+    this.flash(x, y, z, 900 * size);
+  }
+
+  private addRing(x: number, z: number, from: number, to: number, life: number, strength = 1): void {
+    this.rings.push({ x, z, age: 0, life, from, to, strength });
+  }
+
+  onEvent(e: GameEvent, b: BoatState | undefined): void {
+    const { x, z } = e;
+    const vx = (b?.vx ?? 0) * 0.45, vz = (b?.vz ?? 0) * 0.45;
+    const y = b?.y ?? 0;
+    const sea = () => this.world.seaHeightAt(x, z);
+    switch (e.type) {
+      case 'launch':
+        this.burst(x, z, 0.45, 3, 5, vx, vz);
+        break;
+      case 'land': {
+        const k = Math.min(1.6, e.impact / 7);
+        this.burst(x, z, 0.5 + 0.9 * k, 4 + 4 * k, 5 + 4 * k, vx, vz);
+        this.addRing(x, z, 1.5, 6 + 3 * k, 0.7, 0.9);
+        this.foam.stamp(x, z, 3 + 2 * k, 0.7);
+        break;
+      }
+      case 'bump':
+        this.burst(x, z, 0.7, 5, 6);
+        this.sparks(x, y + 0.8, z, 22, 9);
+        break;
+      case 'diveStart':
+        this.burst(x, z, 1.1, 5, 8, vx, vz);
+        this.addRing(x, z, 1, 6, 0.8);
+        this.foam.stamp(x, z, 4.5, 0.75);
+        break;
+      case 'surfaced':
+        this.burst(x, z, 1.9, 7, 10, vx * 1.6, vz * 1.6, 2.8);
+        this.addRing(x, z, 2, 10, 0.8);
+        this.foam.stamp(x, z, 6, 0.95);
+        break;
+      case 'boost':
+        this.addRing(x, z, 1, e.level * 3 + 2, 0.45, 0.8);
+        break;
+      case 'fire': {
+        const s = Math.sin(e.heading), c = Math.cos(e.heading);
+        for (let i = 0; i < 5; i++) {
+          this.particles.spawn({ look: Look.Fire, x: x + s * i * 0.25, y: e.y, z: z + c * i * 0.25, vx: vx * 2 + s * (4 + i * 4) + rnd(1), vy: rnd(0.8), vz: vz * 2 + c * (4 + i * 4) + rnd(1), size: 0.55 - i * 0.05, grow: 1.6, life: 0.12 + Math.random() * 0.1, color: FLASH, gravity: 0, drag: 4 });
+          this.particles.spawn({ look: Look.Smoke, x, y: e.y, z, vx: vx + s * (2 + i * 2.2) + rnd(1), vy: 0.7 + rnd(0.5), vz: vz + c * (2 + i * 2.2) + rnd(1), size: 0.35, grow: 1.5, life: 0.7 + Math.random() * 0.5, alpha: 0.32, color: GREY, gravity: -0.4, drag: 2.4 });
+        }
+        this.flash(x, e.y, z, 160);
+        break;
+      }
+      case 'shotSplash':
+        this.burst(x, z, 0.55, 1.6, 10, 0, 0, 0.2);
+        this.addRing(x, z, 0.3, 3, 0.6, 0.8);
+        this.foam.stamp(x, z, 1.6, 0.6);
+        break;
+      case 'shotBlocked':
+        this.explosion(x, e.y - 0.4, z, 0.45);
+        break;
+      case 'hit':
+        if (e.cause === 'cannon') this.explosion(x, e.y + 0.9, z, 0.6);
+        else if (e.cause === 'ram' || e.cause === 'surfacing') this.sparks(x, e.y + 0.8, z, 26, 11);
+        break;
+      case 'protected':
+        for (let i = 0; i < 14; i++) this.particles.spawn({ look: Look.Spark, x, y: e.y + 1, z, vx: rnd(8), vy: rnd(8), vz: rnd(8), size: 0.05, life: 0.3, color: COLD, gravity: 0 });
+        break;
+      case 'ram':
+        this.burst(x, z, 0.4 + Math.min(1, e.impact / 25), 5, 6);
+        this.sparks(x, sea() + 0.9, z, clamp(e.impact * 1.6, 6, 45), 6 + e.impact * 0.3);
+        break;
+      case 'explode': {
+        const size = e.kind === 'torpedo' ? 1.35 : 1.15;
+        const h = sea();
+        this.burst(x, z, 2.2, 5, 17, 0, 0, 0.8);
+        this.explosion(x, h, z, size);
+        this.addRing(x, z, 1, 11, 0.7);
+        this.addRing(x, z, 0.5, 6, 0.9, 0.9);
+        this.foam.stamp(x, z, 6, 0.95);
+        break;
+      }
+      case 'sink':
+        this.explosion(x, y + 0.4, z, 1.9);
+        this.burst(x, z, 1.6, 7, 11);
+        this.addRing(x, z, 1.5, 13, 0.9);
+        this.foam.stamp(x, z, 7, 0.9);
+        for (let i = 0; i < 26; i++) this.particles.spawn({ look: Look.Smoke, x, y: y + 1, z, vx: rnd(9), vy: 5 + Math.random() * 9, vz: rnd(9), size: 0.1 + Math.random() * 0.12, life: 1.6, color: DARK, alpha: 1, gravity: 15, drag: 0.2, floor: sea() });
+        break;
+      case 'respawn':
+        this.trails.delete(e.boat);
+        this.burst(x, z, 0.8, 4, 6);
+        this.addRing(x, z, 1, 7, 0.8);
+        break;
+      case 'pickup':
+        this.burst(x, z, 0.5, 4, 5, vx, vz);
+        this.addRing(x, z, 0.8, 4.5, 0.4, 0.8);
+        break;
+      case 'crateBack':
+        this.burst(x, z, 0.5, 2.5, 6);
+        this.addRing(x, z, 0.5, 4, 0.7, 0.8);
+        break;
+      case 'torpedoFire':
+        this.burst(x, z, 0.7, 2.5, 5, Math.sin(e.heading) * 10, Math.cos(e.heading) * 10, 0.5);
+        break;
+      case 'mineDrop':
+        this.burst(x, z, 0.35, 1.5, 5, 0, 0, 0.4);
+        this.addRing(x, z, 0.4, 2.5, 0.5, 0.7);
+        break;
+    }
+  }
+
+  private wake(b: BoatState, last: Trail, fwd: number, dt: number, detail: number): void {
+    const dx = b.x - last.x, dz = b.z - last.z;
+    const moved = Math.hypot(dx, dz);
+    last.x = b.x; last.z = b.z;
+    if (b.airborne || isUnder(b) || moved > 12) return;
+
+    const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+    const speed = Math.min(1.3, Math.abs(fwd) / 24.5);
+    // Far boats get a coarser wake.
+    const spacing = detail > 0.6 ? 0.6 : 1.2, thick = spacing / 0.6;
+    let d = spacing - last.carry;
+    for (; d <= moved; d += spacing) {
+      // Step back along the path so fast frames leave no gaps.
+      const back = moved - d;
+      const cx = b.x - (dx / moved) * back, cz = b.z - (dz / moved) * back;
+      const put = (f: number, s: number, r: number, k: number) => this.foam.stamp(cx + sin * f + cos * s, cz + cos * f - sin * s, r, k * thick);
+      put(-3.7, 0, 1.25, 0.13 * speed + (b.boostTime > 0 ? 0.14 : 0));
+      const wide = b.drifting ? 1.7 : 1.35;
+      const edge = (0.05 + 0.15 * speed) * (b.drifting ? 1.8 : 1);
+      put(-1.2, wide, 0.7, edge);
+      put(-1.2, -wide, 0.7, edge);
+      if (speed < 0.2 || detail < 0.45 || this.ripples.length > 520) continue;
+      for (const side of [-1, 1]) {
+        const out = side * (1.6 + 1.6 * speed);
+        this.ripples.push({ x: cx + sin * 0.6 + cos * side * 1.3, z: cz + cos * 0.6 - sin * side * 1.3, vx: cos * out, vz: -sin * out, age: 0, strength: speed * thick });
+      }
+    }
+    last.carry = moved - (d - spacing);
+
+    // A thin skirt of foam keeps the hull sitting in the water.
+    for (const [f, s] of [[3, 0], [1.2, 1.3], [1.2, -1.3], [-1.8, 1.4], [-1.8, -1.4], [-3.6, 0]] as const) {
+      this.foam.stamp(b.x + sin * f + cos * s, b.z + cos * f - sin * s, 0.8, 0.45 * dt);
+    }
+  }
+
+  update(f: Frame, me: number, dt: number, camera: THREE.Camera): void {
+    const { dive } = this.world.config;
+    const own = f.boats.find((b) => b.id === me);
+
+    // Foam warnings first: there must always be a free ring for them.
+    for (const b of f.boats) {
+      if (b.sunk || b.divePhase !== 'surfacing') continue;
+      const t = dive.foamWarningTime > 0 ? b.phaseTime / dive.foamWarningTime : 1;
+      this.water.ring(b.x, b.z, 4.2 - t * 1.4, 1);
+      this.water.ring(b.x, b.z, 2 * t + 0.4, 0.95);
+    }
+
+    for (const b of f.boats) {
+      const detail = b.id === me || !own ? 1 : clamp(1.35 - Math.hypot(b.x - own.x, b.z - own.z) / 90, 0.12, 1);
+      if (!this.trails.has(b.id)) this.trails.set(b.id, { x: b.x, z: b.z, carry: 0, spray: Math.random() });
+      const trail = this.trails.get(b.id)!;
+      const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+      const fwd = b.vx * sin + b.vz * cos;
+      if (!b.sunk) this.wake(b, trail, fwd, dt, detail);
+      trail.spray += dt * 60 * detail;
+      while (trail.spray >= 1) {
+        trail.spray -= 1;
+        if (b.sunk) this.burn(b, 1);
+        else this.sprayTick(b, fwd, sin, cos, detail);
+      }
+    }
+
+    for (const t of f.torpedoes) {
+      const s = Math.sin(t.heading), c = Math.cos(t.heading), y = this.world.seaHeightAt(t.x, t.z);
+      this.foam.stamp(t.x - s * 1.6, t.z - c * 1.6, 0.85, 7 * dt);
+      if (Math.random() < dt * 50) this.particles.spawn({ look: Look.Spray, x: t.x - s * 1.4, y, z: t.z - c * 1.4, vx: rnd(1.2), vy: 1 + Math.random() * 2, vz: rnd(1.2), size: 0.25, grow: 0.9, life: 0.4, alpha: 0.8, floor: y });
+    }
+
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const r = this.ripples[i]!;
+      r.age += dt;
+      if (r.age > RIPPLE_LIFE) { this.ripples[i] = this.ripples[this.ripples.length - 1]!; this.ripples.pop(); continue; }
+      r.x += r.vx * dt;
+      r.z += r.vz * dt;
+      this.foam.stamp(r.x, r.z, 0.75, 2.4 * dt * r.strength * (1 - r.age / RIPPLE_LIFE));
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i]!;
+      r.age += dt;
+      const t = r.age / r.life;
+      if (t >= 1) { this.rings.splice(i, 1); continue; }
+      const ease = 1 - (1 - t) * (1 - t);
+      this.water.ring(r.x, r.z, r.from + (r.to - r.from) * ease, r.strength * (1 - t));
+    }
+    this.light.intensity *= Math.exp(-11 * dt);
+    this.particles.update(dt, camera);
+  }
+
+  /** Smoke and flames from a damaged or sinking boat. */
+  private burn(b: BoatState, amount: number): void {
+    const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+    const x = b.x - sin * 2 + rnd(0.5), z = b.z - cos * 2 + rnd(0.5), y = (b.sunk ? this.world.seaHeightAt(x, z) : b.y) + 1.1;
+    if (Math.random() < amount * 0.32) {
+      this.particles.spawn({ look: Look.Smoke, x, y, z, vx: b.sunk ? rnd(0.5) : b.vx * 0.3, vy: 2 + Math.random() * 1.6, vz: b.sunk ? rnd(0.5) : b.vz * 0.3, size: 0.4 + Math.random() * 0.4, grow: 1.3, life: 1.4 + Math.random(), alpha: 0.3 + 0.3 * amount, color: DARK, gravity: -0.6, drag: 1 });
+    }
+    if (Math.random() < (amount - 0.5) * 0.7) {
+      this.particles.spawn({ look: Look.Fire, x: x + cos * rnd(0.4), y: y - 0.2, z: z - sin * rnd(0.4), vx: b.sunk ? 0 : b.vx * 0.75, vy: 1.6 + Math.random(), vz: b.sunk ? 0 : b.vz * 0.75, size: 0.4 + Math.random() * 0.3, grow: 0.5, life: 0.3 + Math.random() * 0.25, color: FIRE, gravity: -2, drag: 1 });
+    }
+  }
+
+  /** Runs 60 times a second for a near boat, whatever the frame rate, and less often far away. */
+  private sprayTick(b: BoatState, fwd: number, sin: number, cos: number, detail: number): void {
+    const { handling, dive, boats } = this.world.config;
+    // Fewer but larger sprites far away.
+    const scale = 1 + (1 - detail) * 0.7;
+    const emit = (look: Look, f: number, s: number, y: number, side: number, up: number, keep: number, size: number, life: number, more: Partial<ParticleOptions> = {}) =>
+      this.particles.spawn({
+        look, x: b.x + sin * f + cos * s, y: b.y + y, z: b.z + cos * f - sin * s,
+        vx: b.vx * keep + cos * side + rnd(0.7), vy: up, vz: b.vz * keep - sin * side + rnd(0.7),
+        size: size * scale, life, floor: b.y, ...more,
+      });
+
+    if (isUnder(b)) {
+      if (showsBubbles(b, dive)) {
+        emit(Look.Spray, rnd(2.4), rnd(1.1), 0, rnd(0.4), 0.8 + Math.random(), 0.1, 0.22 + Math.random() * 0.25, 0.5, { gravity: 3 });
+        this.foam.stamp(b.x + rnd(1.5), b.z + rnd(1.5), 1, 0.13 / detail);
+      } else if (b.divePhase === 'surfacing') {
+        const a = Math.random() * 6.28;
+        this.foam.stamp(b.x + Math.sin(a) * 2.6, b.z + Math.cos(a) * 2.6, 1, 0.16 / detail);
+        emit(Look.Spray, Math.cos(a) * 2.4, Math.sin(a) * 2.4, 0, 0, 1.5 + Math.random() * 2, 0.2, 0.3, 0.45);
+      }
+      return;
+    }
+
+    const hurt = 1 - b.health / boats[b.type].health;
+    if (hurt > 0.5) this.burn(b, (hurt - 0.4) / 0.6);
+
+    const flame = b.boostTime > 0;
+    const color = (flame ? b.boostPower > handling.boostSmall : b.driftCharge >= handling.driftLargeCharge) ? HOT : COLD;
+    if (flame) {
+      for (const s of [-0.62, 0.62]) {
+        for (let i = 0; i < 2; i++) emit(Look.Spark, -4 - Math.random() * 0.8, s + rnd(0.08), 0.35, rnd(0.6), rnd(0.4), 0.62, 0.24 + Math.random() * 0.12, 0.16 + Math.random() * 0.1, { color, gravity: 0, grow: 0.6, alpha: 0.7 });
+      }
+      if (Math.random() < 0.5) emit(Look.Spark, -4.2, rnd(0.8), 0.4, rnd(4), 1 + Math.random() * 4, 0.3, 0.035, 0.6, { color: HOT });
+    }
+    if (b.airborne) {
+      if (Math.random() < 0.7) emit(Look.Spray, rnd(3), rnd(1), -0.4, rnd(1), -1, 0.6, 0.18, 0.5);
+      return;
+    }
+
+    const speed = Math.abs(fwd) / 24.5;
+    // Bow wave: sheets of water thrown to each side
+    for (const side of [-1, 1]) {
+      if (Math.random() < speed * speed * 0.95) emit(Look.Spray, 1.6 + rnd(0.6), side * 1.15, 0, side * (3 + Math.random() * 3.5), 1.6 + Math.random() * 2.8 * speed, 0.62, 0.24 + Math.random() * 0.3, 0.55 + Math.random() * 0.25, { grow: 1.1, alpha: 0.75 });
+      if (Math.random() < speed * speed * 0.3) emit(Look.Mist, 0, side * 1.5, 0.2, side * 3, 1.2, 0.45, 0.6, 0.9, { grow: 1.8, alpha: 0.16, gravity: 2, drag: 1.3 });
+    }
+    // Jet wash: a low plume behind the stern
+    if (speed > 0.3) {
+      emit(Look.Spray, -4, rnd(0.8), 0.05, rnd(0.9), (1.6 + Math.random() * 2) * (flame ? 1.9 : 1), 0.2, 0.3 + Math.random() * 0.35, 0.55, { grow: 1.2, alpha: 0.6 * speed });
+      if (Math.random() < 0.4) emit(Look.Mist, -4.5, rnd(0.8), 0.3, rnd(1), 1.4, 0.25, 0.8, 1.1, { grow: 2, alpha: 0.16 * speed, gravity: 1.5, drag: 1.2 });
+    }
+    if (b.drifting) {
+      // Water sheets off the outside of the turn.
+      const out = b.driftDir;
+      for (let i = 0; i < 3; i++) emit(Look.Spray, rnd(3), out * 1.35, 0, out * (5 + Math.random() * 6), 2.2 + Math.random() * 4.2, 0.5, 0.32 + Math.random() * 0.45, 0.7, { grow: 1.5, alpha: 0.85 });
+      if (Math.random() < 0.6) emit(Look.Mist, rnd(2.5), out * 1.8, 0.3, out * 6, 2.4, 0.4, 0.9, 1.1, { grow: 2.4, alpha: 0.2, gravity: 2, drag: 1.4 });
+      if (b.driftCharge >= handling.driftSmallCharge) for (const s of [-0.62, 0.62]) emit(Look.Spark, -4, s, 0.35, rnd(2.5), 1 + Math.random() * 3, 0.45, 0.045, 0.35, { color });
+    }
+  }
+}

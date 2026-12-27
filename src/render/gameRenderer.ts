@@ -1,0 +1,179 @@
+import * as THREE from 'three';
+import { clamp } from '../core/math';
+import { isUnder } from '../core/dive';
+import type { GameEvent } from '../core/types';
+import type { World } from '../core/world';
+import { BoatView } from './boatView';
+import { CameraRig } from './cameraRig';
+import { ROSTER } from '../data';
+import type { Frame } from '../session/localSession';
+import { Arsenal } from './arsenal';
+import { Effects } from './effects';
+import { FoamField } from './foamField';
+import { Finish } from './finish';
+import { Harbour } from './harbour';
+import { focus } from './materials';
+import { HAZE, loadSky, SUN_LIGHT } from './sky';
+import { FIELD_HALF, Water } from './water';
+
+/** Quality steps, best first. The game moves down by itself if frames are slow. */
+const QUALITY = [
+  { name: 'high', ratio: 1.5, grid: 'high', particles: 1, rich: true },
+  { name: 'medium', ratio: 1, grid: 'high', particles: 0.7, rich: true },
+  { name: 'medium, 85% size', ratio: 0.85, grid: 'high', particles: 0.7, rich: true },
+  { name: 'medium, 70% size', ratio: 0.7, grid: 'low', particles: 0.6, rich: true },
+  { name: 'low', ratio: 0.55, grid: 'low', particles: 0.4, rich: false },
+] as const;
+
+/** Draws the core's state. It reads from the world and never changes it. */
+export class GameRenderer {
+  readonly rig = new CameraRig();
+  /** Hides the player's own outline, to judge a dive the way an enemy would. */
+  enemyView = false;
+  quality = 0;
+  frameMs = 16;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly foam = new FoamField(FIELD_HALF, 2048);
+  private readonly water: Water;
+  private readonly harbour: Harbour;
+  private readonly finish: Finish;
+  private readonly boats = new Map<number, BoatView>();
+  private readonly arsenal: Arsenal;
+  private readonly spot = new THREE.Vector3();
+  private readonly effects: Effects;
+  private slowFor = 0;
+  /** Shadows of fixed things are drawn once, and again when textures have arrived. */
+  private shadowsDue = 0;
+
+  constructor(container: HTMLElement, private readonly world: World, private readonly me = 0) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    container.append(this.renderer.domElement);
+
+    this.scene.fog = new THREE.FogExp2(HAZE, 0.0011);
+    const sun = new THREE.DirectionalLight('#ffb679', 4.2);
+    sun.position.copy(SUN_LIGHT).multiplyScalar(300);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.25;
+    Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 90, bottom: -90, near: 60, far: 560 });
+    this.scene.add(sun);
+
+    this.water = new Water(world.config.map, world.config.sea, world.phases);
+    this.harbour = new Harbour(world);
+    this.arsenal = new Arsenal(world);
+    this.effects = new Effects(world, this.foam, this.water);
+    this.scene.add(this.water.mesh, this.harbour.group, this.arsenal.group, this.effects.particles.mesh, this.effects.light);
+
+    this.finish = new Finish(this.renderer, this.scene, this.rig.camera);
+
+    this.applyQuality();
+    addEventListener('resize', () => this.applyQuality());
+  }
+
+  async load(): Promise<void> {
+    const [sky] = await Promise.all([loadSky(this.renderer, this.scene), this.harbour.load()]);
+    this.scene.add(sky);
+    this.shadowsDue = 2;
+  }
+
+  get qualityName(): string {
+    return QUALITY[this.quality]!.name;
+  }
+
+  private applyQuality(): void {
+    const q = QUALITY[this.quality]!;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.finish.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, q.ratio), q.rich);
+    this.water.setQuality(q.grid);
+    this.effects.particles.density = q.particles;
+    this.rig.camera.aspect = innerWidth / innerHeight;
+    this.rig.camera.updateProjectionMatrix();
+  }
+
+  /** Steps quality down after 2.5 seconds below about 54 frames a second. */
+  private watchSpeed(dt: number): void {
+    this.frameMs += (dt * 1000 - this.frameMs) * 0.05;
+    this.slowFor = this.frameMs > 18.5 ? this.slowFor + dt : 0;
+    if (this.slowFor > 2.5 && this.quality < QUALITY.length - 1) {
+      this.quality++;
+      this.slowFor = 0;
+      this.frameMs = 16;
+      this.applyQuality();
+    }
+  }
+
+  private view(id: number): BoatView {
+    let v = this.boats.get(id);
+    if (!v) {
+      v = new BoatView(this.world, ROSTER[id]?.color ?? '#888888', id === this.me);
+      this.boats.set(id, v);
+      this.scene.add(v.group);
+    }
+    return v;
+  }
+
+  onEvent(e: GameEvent, frame: Frame): void {
+    const b = frame.boats.find((o) => o.id === e.boat);
+    this.effects.onEvent(e, b);
+    const view = this.boats.get(e.boat);
+    const own = e.boat === this.me;
+    const me = frame.boats.find((o) => o.id === this.me);
+    const near = me ? clamp(1 - Math.hypot(e.x - me.x, e.z - me.z) / 45, 0, 1) : 0;
+    let kick = 0;
+    if (e.type === 'land') { view?.bounce(clamp(e.impact * 0.12, 0.2, 1)); kick = clamp((e.impact - 4) / 14, 0, 0.6); }
+    if (e.type === 'bump') { view?.bounce(0.8); kick = clamp(e.impact / 20, 0.2, 0.8); }
+    if (e.type === 'surfaced') { view?.bounce(-1); kick = 0.4; }
+    if (e.type === 'boost') view?.bounce(-0.5 * e.level);
+    if (e.type === 'fire') { view?.bounce(0.35); kick = 0.22; }
+    if (e.type === 'hit') { view?.bounce(0.7); kick = clamp(e.amount / 35, 0.35, 0.9); }
+    if (e.type === 'ram') { view?.bounce(0.9); kick = clamp(e.impact / 30, 0.2, 0.8); }
+    if (e.type === 'ram' && e.other === this.me) this.rig.kick(kick);
+    if (own) this.rig.kick(kick);
+    // Blasts shake everyone close by.
+    if (e.type === 'explode' || e.type === 'sink') this.rig.kick(near * 0.75);
+    if (own && e.type === 'respawn') this.rig.snap();
+  }
+
+  /** Call when a new fight starts. */
+  reset(): void {
+    this.effects.reset();
+    this.rig.snap();
+  }
+
+  /** Where a point in the bay is on screen, in pixels. Null when behind the camera. */
+  project(x: number, y: number, z: number): { x: number; y: number } | null {
+    const p = this.spot.set(x, y, z).project(this.rig.camera);
+    return p.z > 1 || p.z < -1 ? null : { x: (p.x * 0.5 + 0.5) * innerWidth, y: (0.5 - p.y * 0.5) * innerHeight };
+  }
+
+  render(frame: Frame, dt: number, orbiting: boolean): void {
+    this.watchSpeed(dt);
+    const { time } = frame;
+    const b = frame.boats.find((o) => o.id === this.me)!;
+    this.water.syncSea(this.world.config.sea);
+    for (const [id, v] of this.boats) v.group.visible = frame.boats.some((o) => o.id === id);
+    for (const o of frame.boats) this.view(o.id).update(o, time, dt, o.id === this.me && !this.enemyView);
+    this.rig.update(b, this.world, time, dt, orbiting);
+    this.rig.camera.updateMatrixWorld();
+    this.arsenal.update(frame, this.me, dt, this.rig.camera);
+    this.effects.update(frame, this.me, dt, this.rig.camera);
+    this.harbour.update(time);
+    focus.value.set(b.x, b.y + 0.5, b.z);
+    if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }
+    this.foam.update(this.renderer, dt);
+
+    const shadows = frame.boats.filter((o) => !o.sunk && o.submerge < 0.95)
+      .sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z)).slice(0, 4)
+      .map((o) => {
+        const gap = Math.max(0, o.y - this.world.seaHeightAt(o.x, o.z, time));
+        return { x: o.x, z: o.z, heading: o.heading, size: 1 + gap * 0.06, strength: (1 - o.submerge) * clamp(0.6 - gap * 0.05, 0.25, 0.6) };
+      });
+    this.water.update(time, this.foam.texture, shadows);
+    this.finish.render(time, dt, b.boostTime > 0 ? 1 : 0, isUnder(b) && !b.sunk ? 1 : 0);
+  }
+}

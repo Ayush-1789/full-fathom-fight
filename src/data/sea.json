@@ -1,0 +1,14 @@
+{
+  "amplitude": 1,
+  "crestSharpness": 1.8,
+  "shoalDepth": 8,
+  "shoalMin": 0.12,
+  "waves": [
+    { "angle": 200, "length": 62, "height": 1.05, "speed": 9.8 },
+    { "angle": 236, "length": 38, "height": 0.46, "speed": 7.7 },
+    { "angle": 168, "length": 24, "height": 0.24, "speed": 6.1 },
+    { "angle": 262, "length": 15, "height": 0.11, "speed": 4.8 },
+    { "angle": 145, "length": 10, "height": 0.055, "speed": 4 },
+    { "angle": 215, "length": 7,  "height": 0.03, "speed": 3.3 }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "cannon": {
+    "damage": 15, "reload": 0.8, "range": 45, "speed": 85, "gravity": 14,
+    "muzzleForward": 3.7, "muzzleUp": 1.5, "hitRadius": 0.25,
+    "assistAngle": 10, "assistTurn": 7
+  },
+  "ram": { "minSpeed": 12, "fullSpeed": 34, "minDamage": 10, "maxDamage": 35, "returned": 0.25, "bounce": 0.45, "grace": 0.7 },
+  "surfacing": { "damage": 10, "reach": 1.8, "shove": 11, "lift": 5 },
+  "torpedo": { "damage": 45, "speed": 38, "range": 130, "hitRadius": 0.9, "minDepth": 1, "jumpHeight": 1.4, "shove": 9, "lift": 5 },
+  "mines": { "damage": 35, "count": 3, "behind": 6, "spacing": 5, "armTime": 0.8, "life": 45, "trigger": 1.4, "blast": 4.5, "shotRadius": 1.1, "jumpHeight": 1.4, "shove": 8, "lift": 6 },
+  "crates": { "returnTime": 8, "reach": 2.4, "items": ["torpedo", "mines"] },
+  "respawn": { "delay": 3, "protection": 2 },
+  "creditTime": 8
+}

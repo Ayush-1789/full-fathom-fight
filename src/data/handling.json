@@ -1,0 +1,35 @@
+{
+  "reverseSpeed": 9,
+  "brake": 24,
+  "coastDrag": 0.55,
+  "overspeedDrag": 0.9,
+  "grip": 4.5,
+  "gripTransfer": 0.92,
+  "yawResponse": 9,
+  "airControl": 0.35,
+
+  "driftMinSpeed": 8,
+  "driftGrip": 2.1,
+  "driftTurn": 1.35,
+  "driftSmallCharge": 1,
+  "driftLargeCharge": 2,
+  "boostSmall": 0.2,
+  "boostLarge": 0.4,
+  "boostTime": 1.5,
+  "boostAccel": 3,
+
+  "waveRide": 38,
+  "waveClimb": 0.45,
+
+  "gravity": 17,
+  "launchMinSpeed": 14,
+  "launchMinRise": 2.4,
+  "launchPop": 1.18,
+  "launchRest": 0.9,
+  "hullReach": 3,
+
+  "bounce": 0.35,
+  "hullRadius": 1.4,
+  "hullOffset": 2.1,
+  "draft": 0.7
+}

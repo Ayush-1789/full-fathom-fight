@@ -1,0 +1,10 @@
+{
+  "sinkTime": 0.4,
+  "cooldown": 12,
+  "speedFactor": 0.8,
+  "bubbleTime": 1.0,
+  "foamWarningTime": 0.5,
+  "minDepth": 4,
+  "forceUpDepth": 2,
+  "breachSpeed": 5.5
+}

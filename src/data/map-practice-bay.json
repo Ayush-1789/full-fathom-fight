@@ -1,0 +1,33 @@
+{
+  "name": "Practice bay",
+  "radius": 160,
+  "boundaryPush": 12,
+  "deepDepth": 16,
+  "spawn": { "x": 0, "z": -118, "heading": 0 },
+  "spawns": [
+    { "x": 0, "z": -118 }, { "x": 100, "z": -96 }, { "x": 138, "z": 14 }, { "x": 108, "z": 98 },
+    { "x": 48, "z": 98 }, { "x": -24, "z": 136 }, { "x": -104, "z": 88 }, { "x": -134, "z": -34 }, { "x": -84, "z": -112 }
+  ],
+  "crates": [
+    { "x": 0, "z": 0 }, { "x": -24, "z": 14 }, { "x": 34, "z": 16 }, { "x": -8, "z": 56 },
+    { "x": 36, "z": 74 }, { "x": -62, "z": 84 }, { "x": -112, "z": 26 }, { "x": -62, "z": -12 },
+    { "x": -44, "z": -88 }, { "x": 28, "z": -92 }, { "x": 92, "z": -40 }, { "x": 128, "z": 48 }
+  ],
+  "islands": [
+    { "id": "lighthouse", "x": -72, "z": 40,  "rx": 30, "rz": 22, "rot": 0.3,  "wobble": 0.09, "shelf": 30, "top": 7 },
+    { "id": "fort",       "x": 80,  "z": 52,  "rx": 27, "rz": 30, "rot": -0.2, "wobble": 0.07, "shelf": 28, "top": 6 },
+    { "id": "islet",      "x": 62,  "z": -70, "rx": 12, "rz": 16, "rot": 0.6,  "wobble": 0.12, "shelf": 26, "top": 4 },
+    { "id": "skerry",     "x": -92, "z": -66, "rx": 15, "rz": 11, "rot": 0.2,  "wobble": 0.12, "shelf": 24, "top": 4.5 },
+    { "id": "north",      "x": 14,  "z": 124, "rx": 27, "rz": 11, "rot": 0.1,  "wobble": 0.1,  "shelf": 24, "top": 5.5 },
+    { "id": "sandbar",    "x": -50, "z": -40, "rx": 22, "rz": 9,  "rot": -0.5, "wobble": 0.1,  "shelf": 20, "top": -1.3 }
+  ],
+  "obstacles": [
+    { "id": "pier",   "kind": "box", "x": -24, "z": 36,  "hx": 21,  "hz": 3,  "rot": 0,    "diveUnder": true, "shotsPass": true },
+    { "id": "ship",   "kind": "box", "x": -10, "z": 82,  "hx": 5.2, "hz": 31, "rot": 1.25, "diveUnder": true },
+    { "id": "wreck",  "kind": "box", "x": 26,  "z": -14, "hx": 4,   "hz": 12, "rot": -0.5, "diveUnder": true },
+    { "id": "rockA",  "kind": "circle", "x": 122,  "z": -22, "r": 6.5, "diveUnder": false },
+    { "id": "rockB",  "kind": "circle", "x": -128, "z": -8,  "r": 6.5, "diveUnder": false },
+    { "id": "rockC",  "kind": "circle", "x": 16,   "z": -62, "r": 4.5, "diveUnder": false },
+    { "id": "rockD",  "kind": "circle", "x": -56,  "z": 104, "r": 6,   "diveUnder": false }
+  ]
+}

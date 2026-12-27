@@ -1,0 +1,269 @@
+import { aimTarget, canBeHit } from '../core/combat';
+import { hitsObstacle } from '../core/collide';
+import { clamp } from '../core/math';
+import { isUnder } from '../core/dive';
+import type { BoatState, Cause, GameEvent, ItemType } from '../core/types';
+import type { World } from '../core/world';
+import { ROSTER } from '../data';
+import { ITEM_ICONS } from '../render/arsenal';
+import type { GameRenderer } from '../render/gameRenderer';
+import type { Frame } from '../session/localSession';
+
+/** The core works in metres per second. The HUD shows knots. */
+const KNOTS = 1.944;
+const RING = 2 * Math.PI * 42;
+const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines' };
+const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine' };
+const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
+const make = (className: string, parent: HTMLElement) => {
+  const e = document.createElement('div');
+  e.className = className;
+  parent.append(e);
+  return e;
+};
+const nameOf = (id: number) => ROSTER[id]?.name ?? 'The sea';
+const colorOf = (id: number) => ROSTER[id]?.color ?? '#a3b0bb';
+
+interface Label { box: HTMLElement; bar: HTMLElement }
+
+/** Everything on top of the picture. Plain HTML, and it only reads from the core. */
+export class Hud {
+  private readonly speed = get('speed');
+  private readonly speedBar = get('speed-bar');
+  private readonly health = get('health');
+  private readonly healthBar = get('health-bar');
+  private readonly healthLate = get('health-late');
+  private readonly item = get('item');
+  private readonly itemIcon = get('item-icon');
+  private readonly itemLabel = get('item-label');
+  private readonly dive = get('dive');
+  private readonly diveRing = get<SVGCircleElement>('dive-ring');
+  private readonly diveNumber = get('dive-number');
+  private readonly diveLabel = get('dive-label');
+  private readonly drift = get('drift');
+  private readonly driftBar = get('drift-bar');
+  private readonly toast = get('toast');
+  private readonly aim = get('aim');
+  private readonly hitMark = get('hit-mark');
+  private readonly tally = get('tally');
+  private readonly feed = get('feed');
+  private readonly sunk = get('sunk');
+  private readonly sunkBy = get('sunk-by');
+  private readonly sunkIn = get('sunk-in');
+  private readonly labelBox = get('labels');
+  private readonly arrowBox = get('arrows');
+  private readonly labels = new Map<number, Label>();
+  private readonly threats: HTMLElement[] = [];
+  private readonly hurts: { el: HTMLElement; x: number; z: number; left: number }[] = [];
+  private toastTimer = 0;
+  private late = 1;
+  private shownItem = '';
+  private shownTally = '';
+
+  constructor(private readonly world: World, private readonly renderer: GameRenderer, private readonly me = 0) {
+    this.diveRing.style.strokeDasharray = `${RING}`;
+  }
+
+  /** Clears the last fight. */
+  reset(): void {
+    this.feed.replaceChildren();
+    for (const h of this.hurts) h.el.remove();
+    this.hurts.length = 0;
+    this.late = 1;
+    this.toast.classList.remove('show');
+    this.sunkBy.textContent = '';
+  }
+
+  private replay(e: HTMLElement): void {
+    e.classList.remove('show');
+    void e.offsetWidth; // Restarts the animation.
+    e.classList.add('show');
+  }
+
+  say(text: string): void {
+    this.toast.textContent = text;
+    this.replay(this.toast);
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), 1300);
+  }
+
+  onEvent(e: GameEvent, frame: Frame): void {
+    if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
+    if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.replay(this.hitMark);
+    if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
+    if (e.boat !== this.me) return;
+    if (e.type === 'hit') {
+      const from = frame.boats.find((b) => b.id === e.by);
+      if (from) this.hurts.push({ el: make('hurt', this.arrowBox), x: from.x, z: from.z, left: 1.2 });
+    }
+    if (e.type === 'sink') this.sunkBy.textContent = e.by >= 0 ? `Sunk by ${nameOf(e.by)}` : 'Sunk';
+    if (e.type === 'pickup') this.say(ITEM_NAMES[e.item]);
+    if (e.type === 'diveDenied') this.say(e.reason === 'shallow' ? 'Too shallow to dive' : 'Dive recharging');
+    if (e.type === 'foamWarning' && e.reason === 'shallow') this.say('Shallow water. Surfacing');
+    if (e.type === 'boost') this.say(e.level === 2 ? 'Full boost' : 'Boost');
+  }
+
+  private addSink(boat: number, by: number, cause: Cause): void {
+    const row = make('row', this.feed);
+    if (boat === this.me || by === this.me) row.classList.add('mine');
+    const name = (id: number) => {
+      const s = document.createElement('b');
+      s.textContent = nameOf(id);
+      s.style.setProperty('--c', colorOf(id));
+      return s;
+    };
+    if (by >= 0) row.append(name(by), ` sank `, name(boat), ` (${CAUSES[cause]})`);
+    else row.append(name(boat), ` sank (${CAUSES[cause]})`);
+    while (this.feed.children.length > 4) this.feed.firstElementChild!.remove();
+    setTimeout(() => row.remove(), 6000);
+  }
+
+  /** Screen angle of a point in the bay, clockwise from straight ahead. */
+  private bearing(b: BoatState, x: number, z: number): number {
+    const h = this.renderer.rig.facing;
+    const dx = x - b.x, dz = z - b.z;
+    return Math.atan2(dz * Math.sin(h) - dx * Math.cos(h), dx * Math.sin(h) + dz * Math.cos(h));
+  }
+
+  /** Whatever hides a boat also hides its name: land, ships and forts. */
+  private blocked(b: BoatState, o: BoatState): boolean {
+    const n = 16;
+    for (let i = 1; i < n; i++) {
+      const x = b.x + ((o.x - b.x) * i) / n, z = b.z + ((o.z - b.z) * i) / n;
+      if (this.world.depthAt(x, z) < -3 || hitsObstacle(this.world.config.map, x, z, 0, 'shots')) return true;
+    }
+    return false;
+  }
+
+  /** Returns how close the nearest incoming torpedo is, for the alarm sound. */
+  update(frame: Frame, dt: number): number | null {
+    const { config } = this.world;
+    const b = frame.boats.find((o) => o.id === this.me);
+    if (!b) return null;
+    this.status(b, dt);
+    this.enemies(b, frame);
+
+    const target = !b.sunk && canBeHit(b) ? aimTarget(this.world, this.world.boats.find((o) => o.id === this.me)!) : null;
+    const seen = target && frame.boats.find((o) => o.id === target.boat.id);
+    const at = seen && this.renderer.project(seen.x, seen.y + 1, seen.z);
+    this.aim.classList.toggle('on', !!at);
+    if (at) this.aim.style.transform = this.hitMark.style.transform = `translate(${at.x}px, ${at.y}px)`;
+
+    // Arrows sit on a circle around the player's boat.
+    const centre = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: innerWidth / 2, y: innerHeight / 2 };
+    const place = (e: HTMLElement, angle: number) => (e.style.transform = `translate(${centre.x}px, ${centre.y}px) rotate(${angle}rad) translateY(-${Math.min(innerWidth, innerHeight) * 0.21}px)`);
+
+    let nearest: number | null = null;
+    let used = 0;
+    for (const t of b.sunk ? [] : frame.torpedoes) {
+      if (t.by === this.me) continue;
+      const sin = Math.sin(t.heading), cos = Math.cos(t.heading);
+      const ahead = (b.x - t.x) * sin + (b.z - t.z) * cos;
+      const side = Math.abs((b.x - t.x) * cos - (b.z - t.z) * sin);
+      if (ahead < 0 || ahead > 75 || side > 5 + ahead * 0.12) continue;
+      const arrow = (this.threats[used] ??= make('threat', this.arrowBox));
+      used++;
+      arrow.hidden = false;
+      arrow.style.setProperty('--near', String(clamp(1.35 - ahead / 90, 0.6, 1.3)));
+      place(arrow, this.bearing(b, t.x, t.z));
+      nearest = Math.min(nearest ?? Infinity, ahead);
+    }
+    for (let i = used; i < this.threats.length; i++) this.threats[i]!.hidden = true;
+
+    for (let i = this.hurts.length - 1; i >= 0; i--) {
+      const h = this.hurts[i]!;
+      h.left -= dt;
+      if (h.left <= 0) { h.el.remove(); this.hurts.splice(i, 1); continue; }
+      h.el.style.opacity = String(Math.min(1, h.left));
+      place(h.el, this.bearing(b, h.x, h.z));
+    }
+
+    this.sunk.classList.toggle('on', b.sunk);
+    if (b.sunk) this.sunkIn.textContent = `Back in ${Math.max(1, Math.ceil(b.respawnIn))}`;
+    document.body.classList.toggle('low-health', !b.sunk && b.health / config.boats[b.type].health < 0.3);
+    return nearest;
+  }
+
+  private enemies(b: BoatState, frame: Frame): void {
+    for (const [id, l] of this.labels) if (!frame.boats.some((o) => o.id === id)) { l.box.remove(); this.labels.delete(id); }
+    for (const o of frame.boats) {
+      if (o.id === this.me) continue;
+      let l = this.labels.get(o.id);
+      if (!l) {
+        const box = make('label', this.labelBox);
+        const name = make('name', box);
+        name.textContent = nameOf(o.id);
+        box.style.setProperty('--c', colorOf(o.id));
+        l = { box, bar: make('fill', make('mini', box)) };
+        this.labels.set(o.id, l);
+      }
+      const d = Math.hypot(o.x - b.x, o.z - b.z);
+      // Nothing may give a diver away except bubbles and the foam ring.
+      const p = o.sunk || isUnder(o) || d > 130 || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
+      l.box.hidden = !p;
+      if (!p) continue;
+      l.box.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%) scale(${clamp(1.1 - d / 260, 0.65, 1)})`;
+      l.box.style.opacity = String(clamp(1.5 - d / 110, 0.35, 1));
+      l.bar.style.transform = `scaleX(${clamp(o.health / this.world.config.boats[o.type].health, 0, 1)})`;
+    }
+  }
+
+  private status(b: BoatState, dt: number): void {
+    const { dive, handling, boats } = this.world.config;
+    const speed = b.sunk ? 0 : Math.hypot(b.vx, b.vz);
+    this.speed.textContent = String(Math.round(speed * KNOTS));
+    this.speedBar.style.transform = `scaleX(${clamp(speed / 35, 0, 1)})`;
+    this.speedBar.dataset.boost = String(b.boostTime > 0);
+
+    const health = clamp(b.health / boats[b.type].health, 0, 1);
+    // The pale bar behind follows slowly, which shows how much a hit took.
+    this.late = health > this.late ? health : Math.max(health, this.late - dt * 0.55);
+    this.health.textContent = String(Math.ceil(Math.max(0, b.health)));
+    this.healthBar.style.transform = `scaleX(${health})`;
+    this.healthLate.style.transform = `scaleX(${this.late})`;
+    this.healthBar.dataset.low = String(health < 0.3);
+
+    if (this.shownItem !== (b.item ?? 'none')) {
+      this.shownItem = b.item ?? 'none';
+      this.itemIcon.setAttribute('d', b.item ? ITEM_ICONS[b.item] : '');
+      this.itemLabel.textContent = b.item ? ITEM_NAMES[b.item] : 'No item';
+      this.item.classList.toggle('full', !!b.item);
+    }
+    const tally = `${b.sinks}/${b.deaths}`;
+    if (tally !== this.shownTally) {
+      this.shownTally = tally;
+      this.tally.replaceChildren();
+      for (const [n, word] of [[b.sinks, 'sunk'], [b.deaths, 'lost']] as const) {
+        const e = make('', this.tally);
+        e.innerHTML = `<b>${n}</b> ${word}`;
+      }
+    }
+
+    const under = isUnder(b) && !b.sunk;
+    const max = boats[b.type].maxDiveTime;
+    let fill = 1, mode = 'ready', number = '', label = 'Dive ready';
+    if (under) {
+      const left = Math.max(0, max - b.underTime);
+      fill = left / max;
+      number = left.toFixed(1);
+      mode = left < 1.2 ? 'low' : 'under';
+      label = b.divePhase === 'surfacing' ? 'Surfacing' : 'Release to surface';
+    } else if (b.diveCooldown > 0) {
+      fill = 1 - b.diveCooldown / dive.cooldown;
+      number = String(Math.ceil(b.diveCooldown));
+      mode = 'wait';
+      label = 'Recharging';
+    } else if (this.world.depthAt(b.x, b.z) < dive.minDepth) {
+      mode = 'shallow';
+      label = 'Too shallow';
+    }
+    this.dive.dataset.mode = mode;
+    this.diveRing.style.strokeDashoffset = `${RING * (1 - clamp(fill, 0, 1))}`;
+    this.diveNumber.textContent = number;
+    this.diveLabel.textContent = label;
+
+    this.drift.classList.toggle('on', b.drifting && !b.sunk);
+    this.drift.dataset.level = b.driftCharge >= handling.driftLargeCharge ? '2' : b.driftCharge >= handling.driftSmallCharge ? '1' : '0';
+    this.driftBar.style.transform = `scaleX(${clamp(b.driftCharge / handling.driftLargeCharge, 0, 1)})`;
+  }
+}

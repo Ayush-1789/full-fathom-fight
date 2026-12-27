@@ -1,0 +1,337 @@
+import * as THREE from 'three';
+import { clamp, lerp, seededRandom, smoothstep } from '../core/math';
+import { waterDepth } from '../core/terrain';
+import type { MapConfig, SeaConfig } from '../core/types';
+import { SKY_GLSL, skyUniforms } from './sky';
+
+/** Half the width of the area covered by the depth and foam textures. */
+export const FIELD_HALF = 192;
+const MAX_RINGS = 10;
+/** Boats close enough to need a shadow on the water. */
+const SHADOWS = 4;
+
+export interface Shadow { x: number; z: number; heading: number; strength: number; size: number }
+
+/** Tiling sea foam: R is a mat of bubbles that breaks into holes, G is soft large-scale noise. */
+function makeFoamTexture(size = 512): THREE.DataTexture {
+  const random = seededRandom(9);
+  const octaves = [7, 15, 31].map((n) => ({ n, p: Float32Array.from({ length: n * n * 2 }, random) }));
+  const soft = [4, 9, 18].map((n) => ({ n, p: Float32Array.from({ length: n * n }, random) }));
+  const noise = (u: number, v: number, o: number) => {
+    const { n, p } = soft[o]!;
+    const x = u * n, y = v * n, ix = Math.floor(x), iy = Math.floor(y);
+    const tx = smoothstep(0, 1, x - ix), ty = smoothstep(0, 1, y - iy);
+    const at = (i: number, j: number) => p[(((j % n) + n) % n) * n + (((i % n) + n) % n)]!;
+    return lerp(lerp(at(ix, iy), at(ix + 1, iy), tx), lerp(at(ix, iy + 1), at(ix + 1, iy + 1), tx), ty);
+  };
+  const cell = (u: number, v: number, o: number) => {
+    const { n, p } = octaves[o]!;
+    const x = u * n, y = v * n, ix = Math.floor(x), iy = Math.floor(y);
+    let best = 9;
+    for (let j = -1; j <= 1; j++) {
+      for (let i = -1; i <= 1; i++) {
+        const k = ((((iy + j) % n) + n) % n) * n + ((((ix + i) % n) + n) % n);
+        const dx = ix + i + p[k * 2]! - x, dy = iy + j + p[k * 2 + 1]! - y;
+        best = Math.min(best, dx * dx + dy * dy);
+      }
+    }
+    return Math.sqrt(best);
+  };
+  const data = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const u = i / size, v = j / size;
+      const big = noise(u, v, 0) * 0.5 + noise(u, v, 1) * 0.3 + noise(u, v, 2) * 0.2;
+      const wu = u + (noise(u, v, 1) - 0.5) * 0.09, wv = v + (noise(v, u, 1) - 0.5) * 0.09;
+      const mat = cell(wu, wv, 0) * 0.55 + cell(wu, wv, 1) * 0.42 + cell(wu, wv, 2) * 0.3;
+      const o = (j * size + i) * 4;
+      data[o] = clamp((mat - 0.2) / 0.75, 0, 1) * 255;
+      data[o + 1] = clamp((big - 0.2) / 0.6, 0, 1) * 255;
+      data[o + 3] = 255;
+    }
+  }
+  return tiling(data, size);
+}
+
+/** Tiling ripples: many small waves added together. RG holds the slope. */
+function makeRippleTexture(size = 256): THREE.DataTexture {
+  const random = seededRandom(4);
+  const waves = Array.from({ length: 56 }, () => {
+    const k = 2 + Math.pow(random(), 1.6) * 30;
+    const a = (random() - 0.5) * 2.6 + 0.6;
+    return { x: Math.round(Math.cos(a) * k), y: Math.round(Math.sin(a) * k), p: random() * 6.283, a: 1 / Math.pow(k, 0.75) };
+  });
+  const sx = new Float32Array(size * size), sy = new Float32Array(size * size);
+  let peak = 0;
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      let gx = 0, gy = 0;
+      for (const w of waves) {
+        const c = Math.cos(((w.x * i + w.y * j) / size) * 6.283185 + w.p) * w.a;
+        gx += c * w.x;
+        gy += c * w.y;
+      }
+      const o = j * size + i;
+      sx[o] = gx; sy[o] = gy;
+      peak = Math.max(peak, Math.abs(gx), Math.abs(gy));
+    }
+  }
+  // Half floats: 8 bits per slope would show up as contour lines in reflections.
+  const data = new Uint16Array(size * size * 4);
+  for (let o = 0; o < size * size; o++) {
+    data[o * 4] = THREE.DataUtils.toHalfFloat(sx[o]! / peak);
+    data[o * 4 + 1] = THREE.DataUtils.toHalfFloat(sy[o]! / peak);
+    data[o * 4 + 3] = THREE.DataUtils.toHalfFloat(1);
+  }
+  return tiling(data, size, THREE.HalfFloatType);
+}
+
+function tiling(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, size: number, type: THREE.TextureDataType = THREE.UnsignedByteType): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, type);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** R is seabed depth from the core. G is distance to anything that should have foam around it. */
+function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
+  const data = new Uint16Array(size * size * 4);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const x = ((i + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
+      const z = ((j + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
+      const depth = waterDepth(map, x, z);
+      let shore = depth;
+      for (const ob of map.obstacles) {
+        if (ob.id === 'pier') continue;
+        const dx = x - ob.x, dz = z - ob.z;
+        let d: number;
+        if (ob.kind === 'circle') d = Math.hypot(dx, dz) - ob.r * 0.85;
+        else {
+          const c = Math.cos(ob.rot), s = Math.sin(ob.rot);
+          d = Math.hypot((dx * c - dz * s) / ob.hx, (dx * s + dz * c) / ob.hz);
+          d = (d - 0.85) * ob.hx;
+        }
+        shore = Math.min(shore, 0.7 + Math.max(0, d * 0.8));
+      }
+      const o = (j * size + i) * 4;
+      data[o] = THREE.DataUtils.toHalfFloat(depth);
+      data[o + 1] = THREE.DataUtils.toHalfFloat(shore);
+      data[o + 3] = THREE.DataUtils.toHalfFloat(1);
+    }
+  }
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** A grid with about 1 m cells over the bay that stretches out to the horizon. */
+function makeGrid(n: number): THREE.BufferGeometry {
+  const line = Array.from({ length: n + 1 }, (_, i) => {
+    const u = (i / n) * 2 - 1;
+    const a = Math.abs(u);
+    return Math.sign(u) * (a < 0.85 ? (a / 0.85) * 190 : 190 + Math.pow((a - 0.85) / 0.15, 2.4) * 2300);
+  });
+  const pos = new Float32Array((n + 1) * (n + 1) * 3);
+  const index = new Uint32Array(n * n * 6);
+  let o = 0;
+  for (const z of line) for (const x of line) { pos[o] = x; pos[o + 2] = z; o += 3; }
+  o = 0;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * (n + 1) + i;
+      index.set([a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2], o);
+      o += 6;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  return g;
+}
+
+export class Water {
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly grids: Record<'high' | 'low', THREE.BufferGeometry>;
+  private readonly rings: THREE.Vector4[] = Array.from({ length: MAX_RINGS }, () => new THREE.Vector4());
+  private ringCount = 0;
+
+  constructor(map: MapConfig, sea: SeaConfig, private readonly phases: readonly number[]) {
+    const n = sea.waves.length;
+    this.grids = { high: makeGrid(290), low: makeGrid(190) };
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS },
+      uniforms: {
+        uTime: { value: 0 },
+        uWaveA: { value: sea.waves.map(() => new THREE.Vector4()) },
+        uWaveB: { value: sea.waves.map(() => new THREE.Vector2()) },
+        uSea: { value: new THREE.Vector4() },
+        uDepth: { value: makeDepthTexture(map) },
+        uFoamMap: { value: makeFoamTexture() },
+        uRipple: { value: makeRippleTexture() },
+        uFoam: { value: null },
+        uHalf: { value: FIELD_HALF },
+        ...skyUniforms,
+        uRings: { value: this.rings },
+        uShadow: { value: Array.from({ length: SHADOWS }, () => new THREE.Vector4()) },
+        uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
+      },
+      vertexShader: `
+        uniform float uTime, uHalf; uniform vec4 uWaveA[WAVES]; uniform vec2 uWaveB[WAVES]; uniform vec4 uSea; uniform sampler2D uDepth;
+        varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
+        // Must match waveHeight() in core/waves.ts.
+        float sea(vec2 p){
+          float h = 0.;
+          for (int i = 0; i < WAVES; i++) {
+            vec4 a = uWaveA[i];
+            float ph = a.z * (dot(p, a.xy) - a.w * uTime) + uWaveB[i].y;
+            h += uWaveB[i].x * (2. * pow((sin(ph) + 1.) * .5, uSea.y) - 1.);
+          }
+          return h * uSea.x;
+        }
+        void main(){
+          vec2 p = position.xz;
+          float depth = texture2D(uDepth, (p + uHalf) / (2. * uHalf)).r;
+          float shoal = uSea.w + (1. - uSea.w) * smoothstep(0., uSea.z, depth);
+          float h = sea(p);
+          float e = .8;
+          vNormalW = normalize(vec3((h - sea(p + vec2(e, 0.))) * shoal, e, (h - sea(p + vec2(0., e))) * shoal));
+          vCrest = h * shoal;
+          vPos = vec3(p.x, h * shoal, p.y);
+          gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.);
+        }`,
+      fragmentShader: `
+        uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
+        uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS];
+        varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
+        ${SKY_GLSL}
+        vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
+        void main(){
+          vec2 p = vPos.xz;
+          vec2 uv = (p + uHalf) / (2. * uHalf);
+          vec4 field = texture2D(uDepth, uv);
+          float depth = field.r, shore = field.g;
+          vec3 toEye = cameraPosition - vPos;
+          float dist = length(toEye);
+          vec3 V = toEye / dist;
+          float soft = texture2D(uFoamMap, p / 71. + uTime * .004).g;
+
+          // Ripples at three sizes. Gusts of wind make some patches rougher.
+          float gust = .55 + .9 * soft;
+          vec2 r = slope(p / 27. + vec2(.013, .021) * uTime) * .30
+                 + slope(p.yx / 11.3 + vec2(-.031, .024) * uTime) * .26
+                 + slope(p / 4.1 + vec2(.055, .061) * uTime) * .20 * (1. - smoothstep(20., 90., dist));
+          r *= gust * (1. - .55 * smoothstep(60., 420., dist));
+          vec3 N = normalize(vec3(vNormalW.x / vNormalW.y - r.x, 1., vNormalW.z / vNormalW.y - r.y));
+
+          // Mirror of the sky, stronger at low angles.
+          float nv = max(dot(N, V), 0.);
+          float mirror = .02 + .98 * pow(1. - nv, 5.);
+          mirror *= mix(1., .62, smoothstep(30., 400., dist));
+          vec3 R = reflect(-V, N);
+          // A rounded fold instead of a sharp one, which would draw outlines in the ripples.
+          R.y = sqrt(R.y * R.y + .012);
+          vec3 sky = skyColor(R, 3.5) * .92;
+
+          // Light coming up through the water, brightest in thin crests facing the sun.
+          vec3 deep = vec3(.004, .021, .034), mid = vec3(.010, .070, .080), clear = vec3(.045, .150, .140);
+          vec3 body = mix(clear, mid, smoothstep(.5, 4.5, depth));
+          body = mix(body, deep, smoothstep(3.5, 13., depth));
+          float through = pow(max(dot(V, -normalize(vec3(uSunSky.x, 0., uSunSky.z))), 0.), 2.) * .6 + .4;
+          body += vec3(.010, .105, .095) * smoothstep(.1, 1.9, vCrest) * through;
+          vec3 col = mix(body, sky, mirror);
+
+          // Sun glitter.
+          vec3 H = normalize(uSunSky + V);
+          float nh = max(dot(N, H), 0.);
+          float glint = pow(nh, 420.) * 5. + pow(nh, 60.) * .16;
+          col += vec3(1., .62, .30) * glint * (1. - smoothstep(500., 1500., dist) * .6);
+
+          // Boat shadow, so jumps are easy to read.
+          float shade = 1.;
+          for (int i = 0; i < SHADOWS; i++) {
+            vec4 g = uShadow[i];
+            vec2 sd = p - g.xy;
+            if (g.w <= 0. || dot(sd, sd) > 90.) continue;
+            float ch = cos(g.z), sh = sin(g.z);
+            vec2 sl = vec2(sd.x * ch - sd.y * sh, sd.x * sh + sd.y * ch) / vec2(1.8, 4.2) / uShadowSize[i];
+            shade *= 1. - g.w * smoothstep(1.3, .55, length(sl));
+          }
+          col *= shade;
+
+          // How much foam is here, from waves, shore, wakes and splashes.
+          float wake = texture2D(uFoam, uv).r * step(abs(p.x), uHalf) * step(abs(p.y), uHalf);
+          float lap = .5 + .5 * sin(shore * 2.4 + uTime * 1.15 + soft * 7.);
+          float cover = wake;
+          cover = max(cover, (exp(-max(shore - .15, 0.) * 1.15) * (.55 + .55 * lap)) * .95);
+          cover = max(cover, smoothstep(.75, 1.75, vCrest + (soft - .5) * 1.3) * .52);
+          for (int i = 0; i < RINGS; i++) {
+            vec4 g = uRings[i];
+            if (g.w <= 0.) continue;
+            float d = abs(length(p - g.xy) - g.z);
+            cover = max(cover, g.w * (1. - smoothstep(.0, 1.1, d)) * .95);
+          }
+          float mat = texture2D(uFoamMap, p / 9.5 + r * .02).r * .6 + texture2D(uFoamMap, p.yx / 3.7).r * .4;
+          float foam = smoothstep(1. - cover, 1.42 - cover, mat) * smoothstep(0., .12, cover);
+          // Milky water left behind under the foam.
+          col = mix(col, vec3(.10, .26, .28), clamp(cover * .55, 0., .42));
+          float lit = .42 + .75 * max(dot(N, normalize(vec3(uSunSky.x, .55, uSunSky.z))), 0.);
+          vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade;
+          col = mix(col, white, clamp(foam, 0., 1.) * .94);
+
+          float alpha = 1. - exp(-max(depth, 0.) * .42);
+          alpha = max(max(alpha, foam), mirror * .8);
+          alpha = mix(.12, 1., alpha);
+
+          float haze = 1. - exp(-pow(dist / 900., 1.6));
+          vec3 far = skyColor(vec3(-V.x, .015, -V.z), 5.);
+          col = mix(col, far, haze);
+          gl_FragColor = vec4(col, max(alpha, haze));
+        }`,
+    });
+    this.mesh = new THREE.Mesh(this.grids.high, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.syncSea(sea);
+  }
+
+  setQuality(q: 'high' | 'low'): void {
+    this.mesh.geometry = this.grids[q];
+  }
+
+  /** Copies the live sea settings, so tuning changes the water you see too. */
+  syncSea(sea: SeaConfig): void {
+    const u = this.mesh.material.uniforms;
+    sea.waves.forEach((w, i) => {
+      const a = (w.angle * Math.PI) / 180;
+      u.uWaveA!.value[i].set(Math.sin(a), Math.cos(a), (Math.PI * 2) / w.length, w.speed);
+      u.uWaveB!.value[i].set(w.height, this.phases[i]);
+    });
+    u.uSea!.value.set(sea.amplitude, sea.crestSharpness, sea.shoalDepth, sea.shoalMin);
+  }
+
+  /** Rings last for one frame. Call this every frame while a ring should show. */
+  ring(x: number, z: number, radius: number, strength: number): void {
+    if (this.ringCount < MAX_RINGS) this.rings[this.ringCount++]!.set(x, z, radius, strength);
+  }
+
+  update(time: number, foam: THREE.Texture, shadows: readonly Shadow[]): void {
+    const u = this.mesh.material.uniforms;
+    u.uTime!.value = time;
+    u.uFoam!.value = foam;
+    for (let i = 0; i < SHADOWS; i++) {
+      const s = shadows[i];
+      u.uShadow!.value[i].set(s?.x ?? 0, s?.z ?? 0, s?.heading ?? 0, s?.strength ?? 0);
+      u.uShadowSize!.value[i] = s?.size ?? 1;
+    }
+    for (let i = this.ringCount; i < MAX_RINGS; i++) this.rings[i]!.set(0, 0, 0, 0);
+    this.ringCount = 0;
+  }
+}

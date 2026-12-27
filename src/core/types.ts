@@ -1,0 +1,256 @@
+export type BoatType = 'light' | 'balanced' | 'heavy';
+
+export interface BoatStats {
+  health: number;
+  /** Heavier boats are pushed around less. */
+  mass: number;
+  topSpeed: number;
+  accel: number;
+  turnRate: number;
+  ramDamage: number;
+  maxDiveTime: number;
+}
+
+export interface DiveConfig {
+  /** Seconds to go under. The boat can still be hit during this. */
+  sinkTime: number;
+  /** Seconds after surfacing before the next dive. */
+  cooldown: number;
+  /** Underwater speed as a share of normal top speed. */
+  speedFactor: number;
+  /** Seconds of bubbles that enemies can see after going under. */
+  bubbleTime: number;
+  /** Seconds of foam ring before the boat surfaces. Counts towards the dive time. */
+  foamWarningTime: number;
+  /** Water depth needed to start or continue a dive. */
+  minDepth: number;
+  /** Below this depth the boat pops up at once. */
+  forceUpDepth: number;
+  /** Upward speed when leaping out of the water. */
+  breachSpeed: number;
+}
+
+export interface HandlingConfig {
+  reverseSpeed: number;
+  brake: number;
+  coastDrag: number;
+  overspeedDrag: number;
+  grip: number;
+  gripTransfer: number;
+  yawResponse: number;
+  airControl: number;
+  driftMinSpeed: number;
+  driftGrip: number;
+  driftTurn: number;
+  driftSmallCharge: number;
+  driftLargeCharge: number;
+  boostSmall: number;
+  boostLarge: number;
+  boostTime: number;
+  boostAccel: number;
+  waveRide: number;
+  waveClimb: number;
+  gravity: number;
+  launchMinSpeed: number;
+  launchMinRise: number;
+  launchPop: number;
+  /** Seconds on the water needed between launches. */
+  launchRest: number;
+  /** The hull rides the average sea height over this distance to bow and stern. */
+  hullReach: number;
+  bounce: number;
+  hullRadius: number;
+  hullOffset: number;
+  draft: number;
+}
+
+export interface WaveConfig {
+  /** Travel direction in degrees. 0 is +z, 90 is +x. */
+  angle: number;
+  length: number;
+  height: number;
+  speed: number;
+}
+
+export interface SeaConfig {
+  amplitude: number;
+  crestSharpness: number;
+  /** Waves reach full height at this depth and flatten towards the shore. */
+  shoalDepth: number;
+  shoalMin: number;
+  waves: WaveConfig[];
+}
+
+export interface IslandConfig {
+  id: string;
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  rot: number;
+  wobble: number;
+  /** Width of the sloping shallows around the shore. */
+  shelf: number;
+  /** Height of the top. Negative values make an underwater sandbar. */
+  top: number;
+}
+
+export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean } & (
+  | { kind: 'circle'; r: number }
+  | { kind: 'box'; hx: number; hz: number; rot: number }
+);
+
+export type ItemType = 'torpedo' | 'mines';
+
+export interface CombatConfig {
+  cannon: {
+    damage: number; reload: number; range: number; speed: number; gravity: number;
+    muzzleForward: number; muzzleUp: number; hitRadius: number;
+    /** Degrees either side of the bow in which a target is picked, and how far a shot may bend to it. */
+    assistAngle: number; assistTurn: number;
+  };
+  ram: { minSpeed: number; fullSpeed: number; minDamage: number; maxDamage: number; returned: number; bounce: number; grace: number };
+  /** Coming up under an enemy. */
+  surfacing: { damage: number; reach: number; shove: number; lift: number };
+  torpedo: { damage: number; speed: number; range: number; hitRadius: number; minDepth: number; jumpHeight: number; shove: number; lift: number };
+  mines: {
+    damage: number; count: number; behind: number; spacing: number; armTime: number; life: number;
+    trigger: number; blast: number; shotRadius: number; jumpHeight: number; shove: number; lift: number;
+  };
+  crates: { returnTime: number; reach: number; items: ItemType[] };
+  respawn: { delay: number; protection: number };
+  /** Seconds in which the last attacker still gets the sink. */
+  creditTime: number;
+}
+
+export interface MapConfig {
+  name: string;
+  radius: number;
+  boundaryPush: number;
+  deepDepth: number;
+  spawn: { x: number; z: number; heading: number };
+  /** Places to come back after sinking. Empty means `spawn`. */
+  spawns: { x: number; z: number }[];
+  crates: { x: number; z: number }[];
+  islands: IslandConfig[];
+  obstacles: ObstacleConfig[];
+}
+
+export interface GameConfig {
+  boats: Record<BoatType, BoatStats>;
+  dive: DiveConfig;
+  handling: HandlingConfig;
+  sea: SeaConfig;
+  combat: CombatConfig;
+  map: MapConfig;
+}
+
+/** The only thing a controller (keyboard, bot, online player) may send. */
+export interface BoatInput {
+  /** -1 left, 1 right. */
+  steer: number;
+  /** -1 brake or reverse, 1 full ahead. */
+  throttle: number;
+  drift: boolean;
+  dive: boolean;
+  /** Hold to keep firing. */
+  fire: boolean;
+  item: boolean;
+}
+
+export const IDLE_INPUT: Readonly<BoatInput> = { steer: 0, throttle: 0, drift: false, dive: false, fire: false, item: false };
+
+export type DivePhase = 'surface' | 'sinking' | 'under' | 'surfacing';
+
+/** Flat on purpose, so a snapshot is a shallow copy. Heading 0 faces +z. */
+export interface BoatState {
+  id: number;
+  type: BoatType;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  heading: number;
+  yawRate: number;
+  airborne: boolean;
+  airTime: number;
+  /** Seconds since the last landing. */
+  waterTime: number;
+
+  drifting: boolean;
+  driftDir: number;
+  driftCharge: number;
+  boostTime: number;
+  boostPower: number;
+
+  divePhase: DivePhase;
+  /** Seconds in the current dive phase. */
+  phaseTime: number;
+  /** Seconds underwater, including the foam warning. */
+  underTime: number;
+  underDistance: number;
+  /** 0 on the surface, 1 fully under. */
+  submerge: number;
+  diveCooldown: number;
+  /** False until the dive key is released, so holding it cannot start a second dive. */
+  diveArmed: boolean;
+  diveHeld: boolean;
+
+  health: number;
+  sunk: boolean;
+  /** Seconds until a sunk boat comes back. */
+  respawnIn: number;
+  /** Seconds of protection left after coming back. */
+  safeFor: number;
+  reload: number;
+  item: ItemType | null;
+  itemHeld: boolean;
+  /** The last enemy that did damage, or -1, and how long ago. */
+  lastHitBy: number;
+  lastHitAge: number;
+  /** Seconds until ramming can hurt this boat again. */
+  ramGrace: number;
+  sinks: number;
+  deaths: number;
+}
+
+export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number }
+export interface Torpedo { id: number; by: number; x: number; z: number; heading: number; left: number }
+export interface Mine { id: number; by: number; x: number; z: number; age: number }
+export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number }
+
+/** What did the damage. */
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine';
+
+export type SurfaceReason = 'released' | 'timeUp' | 'shallow';
+export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';
+
+export type GameEvent = { boat: number; x: number; z: number } & (
+  | { type: 'launch'; rise: number }
+  | { type: 'land'; impact: number }
+  | { type: 'bump'; impact: number }
+  | { type: 'driftStart' }
+  | { type: 'driftLevel'; level: 1 | 2 }
+  | { type: 'boost'; level: 1 | 2 }
+  | { type: 'diveStart' }
+  | { type: 'diveUnder' }
+  | { type: 'foamWarning'; reason: SurfaceReason }
+  | { type: 'surfaced'; time: number; distance: number }
+  | { type: 'diveDenied'; reason: DiveDeniedReason }
+  // Combat. `boat` is the boat it happened to, or the one that did it for shots and items.
+  | { type: 'fire'; y: number; heading: number }
+  | { type: 'shotSplash' }
+  | { type: 'shotBlocked'; y: number }
+  | { type: 'hit'; by: number; amount: number; cause: Cause; y: number }
+  | { type: 'protected'; y: number }
+  | { type: 'ram'; other: number; impact: number }
+  | { type: 'sink'; by: number; cause: Cause }
+  | { type: 'respawn' }
+  | { type: 'pickup'; item: ItemType }
+  | { type: 'crateBack'; crate: number }
+  | { type: 'torpedoFire'; heading: number }
+  | { type: 'mineDrop' }
+  | { type: 'explode'; kind: 'torpedo' | 'mine' }
+);

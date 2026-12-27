@@ -1,0 +1,115 @@
+import * as THREE from 'three';
+import { clamp } from '../core/math';
+import { isUnder } from '../core/dive';
+import type { BoatState } from '../core/types';
+import type { World } from '../core/world';
+import { makeGunboat } from './gunboat';
+
+const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+
+/** Draws one boat: wave tilt, leaning, and the dark outline its own diver sees. */
+export class BoatView {
+  readonly group = new THREE.Group();
+  private readonly body = new THREE.Group();
+  private readonly outline = new THREE.Group();
+  private readonly outlineColor = new THREE.MeshBasicMaterial({ color: '#031018', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+  private readonly rimColor = new THREE.MeshBasicMaterial({ color: '#58d8ff', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+  private readonly jets: THREE.MeshStandardMaterial;
+  private pitch = 0;
+  private roll = 0;
+  private squash = 0;
+  private squashSpeed = 0;
+  private down = 0;
+
+  /** Only the player's own boat gets the outline that shows while diving. */
+  constructor(private readonly world: World, color: string, own: boolean) {
+    this.group.add(this.body, this.outline);
+    this.group.rotation.order = 'YXZ';
+
+    const { model, jets } = makeGunboat(color, own);
+    this.jets = jets;
+    this.body.add(model);
+    model.traverse((o) => { o.castShadow = false; });
+    if (!own) return;
+
+    // Flattened at the surface, so it lines up with the foam ring.
+    this.outline.scale.y = 0.01;
+    this.outline.position.y = 1.7;
+
+    // Drawn after the water and through piers and ships, so divers never lose their boat.
+    for (const [material, order] of [[this.rimColor, 2], [this.outlineColor, 3]] as const) {
+      const copy = this.body.clone();
+      // The rim is a slightly larger copy behind the dark shape.
+      if (material === this.rimColor) copy.scale.set(1.09, 1, 1.035);
+      copy.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        o.material = material;
+        o.renderOrder = order;
+        o.castShadow = false;
+      });
+      this.outline.add(copy);
+    }
+  }
+
+  /** The wreck lifts its bow, rolls over and slides under. */
+  private goDown(b: BoatState, time: number, dt: number): void {
+    this.down += dt;
+    const t = this.down, sea = this.world.seaHeightAt(b.x, b.z, time);
+    this.pitch += (0.95 * Math.min(1, t * 0.7) - this.pitch) * damp(2.5, dt);
+    this.roll += (Math.min(0.9, t * 0.5) - this.roll) * damp(2, dt);
+    this.group.position.set(b.x, sea + 0.1 - Math.max(0, t - 0.35) ** 1.6 * 1.7, b.z);
+    this.group.rotation.set(-this.pitch, b.heading, this.roll);
+    this.jets.emissiveIntensity = 0;
+    this.body.visible = t < 2.9;
+    this.outline.visible = false;
+  }
+
+  /** A short jolt through the hull, for landings, bumps and boosts. */
+  bounce(amount: number): void {
+    this.squashSpeed -= amount;
+  }
+
+  update(b: BoatState, time: number, dt: number, showOutline: boolean): void {
+    if (b.sunk) { this.goDown(b, time, dt); return; }
+    this.down = 0;
+    const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
+    const fwd = b.vx * sin + b.vz * cos;
+    const at = (f: number, s: number) => this.world.seaHeightAt(b.x + sin * f + cos * s, b.z + cos * f - sin * s, time);
+
+    let pitch: number, roll: number;
+    const turnLean = -b.yawRate * clamp(fwd / 20, 0, 1) * (b.drifting ? 0.2 : 0.13);
+    if (b.airborne) {
+      pitch = clamp(b.vy * 0.055, -0.45, 0.5);
+      roll = turnLean * 0.6;
+    } else {
+      pitch = Math.atan2(at(3.2, 0) - at(-3.2, 0), 6.4) + clamp(fwd / 26, 0, 1.3) * 0.07;
+      roll = Math.atan2(at(0, 1.4) - at(0, -1.4), 2.8) + turnLean;
+      if (b.boostTime > 0) pitch += 0.12;
+    }
+    if (b.divePhase === 'sinking') pitch = -0.55;
+    else if (isUnder(b)) { pitch = b.divePhase === 'surfacing' && b.submerge < 0.95 ? 0.45 : 0; roll = turnLean; }
+
+    this.pitch += (pitch - this.pitch) * damp(b.airborne ? 5 : 11, dt);
+    this.roll += (roll - this.roll) * damp(9, dt);
+    this.squashSpeed += (-this.squash * 300 - this.squashSpeed * 20) * dt;
+    this.squash = clamp(this.squash + this.squashSpeed * dt, -0.06, 0.06);
+
+    this.group.position.set(b.x, b.y + 0.02 - b.submerge * 1.5, b.z);
+    this.group.rotation.set(-this.pitch, b.heading, this.roll);
+    this.group.scale.set(1 - this.squash * 0.5, 1 + this.squash, 1 - this.squash * 0.5);
+
+    // The jets glow blue then orange as a drift charges, and burn during a boost.
+    const { driftSmallCharge, driftLargeCharge, boostSmall } = this.world.config.handling;
+    const strong = b.boostTime > 0 ? b.boostPower > boostSmall : b.driftCharge >= driftLargeCharge;
+    const active = b.boostTime > 0 || b.driftCharge >= driftSmallCharge;
+    this.jets.emissive.set(active && !strong ? '#38a8ff' : '#ff6a1c');
+    this.jets.emissiveIntensity = b.boostTime > 0 ? 26 : active ? 12 : clamp(fwd / 25, 0, 1) ** 2 * 0.5;
+
+    const hidden = b.submerge > 0.55;
+    // Blinks while protected after coming back.
+    this.body.visible = !hidden && (b.safeFor <= 0 || Math.sin(time * 26) > -0.35);
+    this.outline.visible = showOutline && b.submerge > 0.3;
+    this.outlineColor.opacity = clamp((b.submerge - 0.3) / 0.5, 0, 1) * 0.8;
+    this.rimColor.opacity = this.outlineColor.opacity > 0.5 ? 1 : 0;
+  }
+}

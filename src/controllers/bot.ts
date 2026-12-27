@@ -1,0 +1,255 @@
+import { aimTarget, canBeHit, leadPoint } from '../core/combat';
+import { hitsObstacle } from '../core/collide';
+import { isUnder, showsBubbles } from '../core/dive';
+import { clamp, seededRandom } from '../core/math';
+import { STEP, type World } from '../core/world';
+import { IDLE_INPUT, type BoatInput, type BoatState } from '../core/types';
+import type { BotSettings, BotStyleName } from '../data';
+import type { Controller } from '../session/localSession';
+
+const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
+const DEG = Math.PI / 180;
+
+/** What a bot remembers of an enemy it saw. */
+interface Sighting { id: number; x: number; z: number; vx: number; vz: number; heading: number; health: number; seen: number }
+
+type Plan =
+  | { kind: 'roam'; x: number; z: number }
+  | { kind: 'crate'; x: number; z: number }
+  | { kind: 'attack'; id: number }
+  | { kind: 'dodge'; heading: number };
+
+/**
+ * A computer player. It reads the world but only sends inputs, like a person, and it
+ * only knows what a person could see: a diver without bubbles is hidden from it.
+ */
+export class BotController implements Controller {
+  private readonly random: () => number;
+  private readonly seen = new Map<number, Sighting>();
+  private readonly noticed = new Map<number, boolean>();
+  private plan: Plan = { kind: 'roam', x: 0, z: 0 };
+  private planFor = 0;
+  private thinkIn = 0;
+  private wish = 0;
+  private stuckFor = 0;
+  private backFor = 0;
+  private diveFor = 0;
+  private ambushing = false;
+  private pauseFire = 0;
+  private wobble = 0;
+  private wobblePhase: number;
+  private health = 100;
+  private alarm = 0;
+  private useItem = false;
+  private drift = false;
+  /** Below 1 when something solid is close ahead. */
+  private pace = 1;
+
+  constructor(readonly boatId: number, private readonly world: World, private readonly settings: BotSettings, private readonly styleName: BotStyleName, seed: number) {
+    this.random = seededRandom(seed * 7349 + boatId * 9176 + 5);
+    this.wobblePhase = this.random() * 100;
+  }
+
+  /** The enemy this bot is after, so others can spread out. */
+  get target(): number {
+    return this.plan.kind === 'attack' ? this.plan.id : -1;
+  }
+
+  /** Set by the match: how many other bots are after each boat. */
+  crowd: (id: number) => number = () => 0;
+
+  read(): BoatInput {
+    const me = this.world.boats.find((b) => b.id === this.boatId);
+    if (!me || me.sunk) {
+      this.seen.clear();
+      this.diveFor = 0;
+      this.thinkIn = 0;
+      this.planFor = 0;
+      this.health = 100;
+      return { ...IDLE_INPUT };
+    }
+    this.look(me);
+    this.planFor -= STEP;
+    this.pauseFire -= STEP;
+    this.alarm -= STEP;
+    this.thinkIn -= STEP;
+    if (me.health < this.health) this.alarm = 1.4;
+    this.health = me.health;
+    if (this.thinkIn <= 0) {
+      this.thinkIn = this.settings.thinkTime * (0.8 + this.random() * 0.4);
+      this.think(me);
+    }
+    return this.drive(me);
+  }
+
+  private look(me: BoatState): void {
+    const now = this.world.time;
+    for (const b of this.world.boats) {
+      if (b.id === me.id) continue;
+      if (b.sunk) { this.seen.delete(b.id); continue; }
+      const hidden = isUnder(b) && b.divePhase !== 'surfacing' && !showsBubbles(b, this.world.config.dive);
+      if (!hidden) this.seen.set(b.id, { id: b.id, x: b.x, z: b.z, vx: b.vx, vz: b.vz, heading: b.heading, health: b.health, seen: now });
+      else if (now - (this.seen.get(b.id)?.seen ?? -99) > this.settings.memory) this.seen.delete(b.id);
+    }
+  }
+
+  /** Where it believes an enemy is now. Someone who dived is assumed to have kept going. */
+  private guess(s: Sighting): Sighting {
+    const age = Math.min(3, this.world.time - s.seen);
+    return { ...s, x: s.x + s.vx * age, z: s.z + s.vz * age };
+  }
+
+  private think(me: BoatState): void {
+    const { settings, world, random } = this;
+    const style = settings.styles[this.styleName];
+    const enemies = [...this.seen.values()].map((s) => this.guess(s));
+    const range = (p: { x: number; z: number }) => Math.hypot(p.x - me.x, p.z - me.z);
+    const angle = (p: { x: number; z: number }) => wrap(Math.atan2(p.x - me.x, p.z - me.z) - me.heading);
+    this.wobblePhase += settings.thinkTime;
+    this.wobble = (Math.sin(this.wobblePhase * 1.7) + Math.sin(this.wobblePhase * 2.9 + 1)) * 0.5 * settings.aimWobble * (1.2 - settings.skill) * DEG;
+
+    // 1. A torpedo that is about to hit. Each one is noticed or missed once.
+    let dodge: number | null = null;
+    for (const t of world.torpedoes) {
+      if (t.by === me.id) continue;
+      const sin = Math.sin(t.heading), cos = Math.cos(t.heading);
+      const ahead = (me.x - t.x) * sin + (me.z - t.z) * cos;
+      const side = (me.x - t.x) * cos - (me.z - t.z) * sin;
+      if (ahead < 0 || ahead > 42 || Math.abs(side) > 6) continue;
+      if (!this.noticed.has(t.id)) this.noticed.set(t.id, random() < 0.25 + settings.skill * 0.6);
+      if (this.noticed.get(t.id)) dodge = t.heading + (side >= 0 ? 1 : -1) * 1.45;
+    }
+
+    // 2. Choose what to do
+    const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => range(a) - range(b))[0] ?? null;
+    const score = (s: Sighting) =>
+      range(s) * (0.6 + 0.4 * (s.health / 100)) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
+    const prey = enemies.sort((a, b) => score(a) - score(b))[0];
+    if (dodge !== null) this.plan = { kind: 'dodge', heading: dodge };
+    else if (this.planFor <= 0 || this.plan.kind === 'dodge' || (this.plan.kind === 'crate' && me.item) || (this.plan.kind === 'attack' && !this.seen.has(this.plan.id))) {
+      this.planFor = 1.2 + random() * 1.6;
+      if (crate && range(crate) < 25 + 75 * style.crate && random() < 0.25 + style.crate * 0.7 && !(prey && range(prey) < 22)) this.plan = { kind: 'crate', x: crate.x, z: crate.z };
+      else if (prey && range(prey) < 130) this.plan = { kind: 'attack', id: prey.id };
+      else if (this.plan.kind !== 'roam' || range(this.plan) < 20) {
+        const p = world.config.map.crates[Math.floor(random() * world.config.map.crates.length)] ?? { x: 0, z: 0 };
+        this.plan = { kind: 'roam', x: p.x, z: p.z };
+      }
+    }
+
+    // 3. Turn the plan into a heading
+    let want = me.heading;
+    let hurry = false;
+    const target = this.plan.kind === 'attack' ? enemies.find((e) => e.id === this.target) : undefined;
+    if (this.plan.kind === 'dodge') { want = this.plan.heading; hurry = true; }
+    else if (this.plan.kind !== 'attack') { want = Math.atan2(this.plan.x - me.x, this.plan.z - me.z); hurry = range(this.plan) > 40; }
+    else if (target) {
+      const near = range(target);
+      const lead = leadPoint(me.x, me.z, target, near < 16 ? 30 : world.config.combat.cannon.speed);
+      want = Math.atan2(lead.x - me.x, lead.z - me.z) + this.wobble;
+      hurry = near > 55;
+      const facing = Math.abs(wrap(Math.atan2(me.x - target.x, me.z - target.z) - target.heading)) < 0.6;
+      // Keep some distance, or pass alongside, unless this one likes to ram.
+      if (near < Math.max(style.keep, 9) && !isUnder(me) && (style.ram < 0.6 || (facing && me.health < 45))) want += (angle(target) > 0 ? -1 : 1) * 0.75;
+    }
+
+    // 4. Dive to escape, or to come up under someone
+    if (this.diveFor <= 0 && me.diveCooldown <= 0 && !me.airborne && me.divePhase === 'surface' && world.depthAt(me.x, me.z) > world.config.dive.minDepth + 1) {
+      const chaser = enemies.find((e) => range(e) < 34 && Math.abs(wrap(Math.atan2(me.x - e.x, me.z - e.z) - e.heading)) < 0.3);
+      if (this.alarm > 0 && chaser && random() < style.dive * (me.health < 60 ? 0.5 : 0.28)) {
+        this.diveFor = 1.4 + random() * 2.2;
+        this.ambushing = random() < style.ambush;
+        if (this.ambushing) this.plan = { kind: 'attack', id: chaser.id };
+      } else if (target && range(target) > 14 && range(target) < 40 && Math.abs(angle(target)) < 0.6 && random() < style.ambush * 0.2) {
+        this.diveFor = 5;
+        this.ambushing = true;
+      }
+    }
+    if (this.diveFor > 0 && this.ambushing && target) {
+      // Come up where the target will be when the foam warning ends.
+      const wait = world.config.dive.foamWarningTime;
+      const speed = Math.hypot(me.vx, me.vz);
+      const gap = Math.hypot(target.x + target.vx * wait - me.x - Math.sin(me.heading) * speed * wait, target.z + target.vz * wait - me.z - Math.cos(me.heading) * speed * wait);
+      if (isUnder(me) && gap < 3.5) this.diveFor = 0;
+    }
+
+    // 5. Items
+    this.useItem = false;
+    if (me.item === 'torpedo' && target && !isUnder(me)) {
+      const lead = leadPoint(me.x, me.z, target, world.config.combat.torpedo.speed);
+      if (Math.abs(angle(lead)) < 5 * DEG && range(target) > 9 && range(target) < 62 && random() < 0.3 + settings.skill * 0.4 && this.clearLine(me, target)) this.useItem = true;
+    }
+    if (me.item === 'mines' && !isUnder(me)) {
+      const tail = enemies.some((e) => range(e) < 30 && Math.abs(angle(e)) > 2.3);
+      if ((tail && random() < 0.4) || random() < 0.01) this.useItem = true;
+    }
+
+    this.wish = this.safeHeading(me, want);
+    const turn = Math.abs(wrap(this.wish - me.heading));
+    const fast = Math.hypot(me.vx, me.vz) > 15;
+    // Drift through big turns, and let go once a boost is ready and the way is clear.
+    if (!this.drift) this.drift = hurry && fast && this.pace === 1 && turn > 0.8 && random() < 0.5;
+    else if (turn < 0.25 || !fast || this.pace < 1) this.drift = false;
+  }
+
+  private clearLine(me: BoatState, to: { x: number; z: number }): boolean {
+    const d = Math.hypot(to.x - me.x, to.z - me.z);
+    for (let s = 6; s < d - 3; s += 5) {
+      const x = me.x + ((to.x - me.x) / d) * s, z = me.z + ((to.z - me.z) / d) * s;
+      if (this.world.depthAt(x, z) < 0.5 || hitsObstacle(this.world.config.map, x, z, 0.5, 'shots')) return false;
+    }
+    return true;
+  }
+
+  /** The heading closest to the wanted one that does not lead into land, rocks, mines or out of the bay. */
+  private safeHeading(me: BoatState, want: number): number {
+    const { map } = this.world.config;
+    const under = isUnder(me);
+    const minDepth = under ? this.world.config.dive.minDepth + 0.5 : 1.2;
+    const base = me.heading + clamp(wrap(want - me.heading), -1.9, 1.9);
+    let best = base, bestCost = Infinity;
+    for (let i = 0; i < 13; i++) {
+      const off = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * 0.26;
+      const h = base + off;
+      let cost = Math.abs(off) * 6 + Math.abs(wrap(h - me.heading)) * 0.5;
+      for (const [d, weight] of [[5, 70], [10, 50], [16, 36], [23, 22], [32, 9]] as const) {
+        const x = me.x + Math.sin(h) * d, z = me.z + Math.cos(h) * d;
+        if (this.world.depthAt(x, z) < minDepth || hitsObstacle(map, x, z, 2.6, under ? 'divers' : 'boats')) cost += weight;
+        if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
+        if (this.world.mines.some((m) => m.by !== me.id && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
+      }
+      if (cost < bestCost) { bestCost = cost; best = h; }
+    }
+    // Turning takes room: slow down when the current course runs into something.
+    this.pace = 1;
+    for (const d of [8, 14, 20]) {
+      const x = me.x + Math.sin(me.heading) * d, z = me.z + Math.cos(me.heading) * d;
+      if (this.world.depthAt(x, z) < 0.9 || hitsObstacle(map, x, z, 2, under ? 'divers' : 'boats')) { this.pace = d < 10 ? 0.35 : d < 16 ? 0.6 : 0.85; break; }
+    }
+    return best;
+  }
+
+  private drive(me: BoatState): BoatInput {
+    const off = wrap(this.wish - me.heading);
+    // Steering right lowers the heading.
+    let steer = clamp(-off * 2.6, -1, 1);
+    let throttle = Math.min(this.pace, Math.abs(off) > 1.7 ? 0.55 : 1);
+
+    // Wriggle free after getting stuck.
+    const speed = Math.hypot(me.vx, me.vz);
+    this.stuckFor = speed < 3 && !me.airborne ? this.stuckFor + STEP : 0;
+    if (this.stuckFor > 1.1) { this.backFor = 0.9; this.stuckFor = 0; }
+    if (this.backFor > 0) { this.backFor -= STEP; throttle = -1; steer = -steer || 1; }
+
+    if (this.diveFor > 0) this.diveFor -= STEP;
+    const picked = aimTarget(this.world, me);
+    let fire = false;
+    if (picked && canBeHit(me) && this.pauseFire <= 0 && Math.abs(picked.turn) < this.settings.fireAngle * DEG && me.reload <= 0 && this.clearLine(me, picked.boat)) {
+      fire = true;
+      // People do not fire on every single beat.
+      this.pauseFire = this.world.config.combat.cannon.reload + this.random() * 1.6 * (1.1 - this.settings.skill);
+    }
+    const item = this.useItem;
+    this.useItem = false;
+    return { steer, throttle, drift: this.drift && this.backFor <= 0, dive: this.diveFor > 0, fire, item };
+  }
+}

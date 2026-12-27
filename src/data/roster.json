@@ -1,0 +1,10 @@
+[
+  { "name": "You",    "color": "#ff6a1f" },
+  { "name": "Viper",  "color": "#2fb36b", "style": "chaser" },
+  { "name": "Kraken", "color": "#8a4fd0", "style": "ambusher" },
+  { "name": "Hammer", "color": "#d8a21a", "style": "collector" },
+  { "name": "Reaper", "color": "#c2222e", "style": "chaser" },
+  { "name": "Ghost",  "color": "#cfd8df", "style": "ambusher" },
+  { "name": "Tempest","color": "#1f86d6", "style": "collector" },
+  { "name": "Anvil",  "color": "#1fb7b0", "style": "chaser" }
+]

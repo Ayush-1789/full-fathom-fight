@@ -1,0 +1,278 @@
+import { clamp } from '../core/math';
+import { isUnder } from '../core/dive';
+import type { BoatState, GameEvent } from '../core/types';
+
+const FILES = {
+  music: 'music-enemy-ship-approaching', drums: 'music-war-drums', water: 'water-loop', bubbles: 'bubbles-loop', bubble: 'bubble-1',
+  splash1: 'splash-1', splash2: 'splash-2', splash3: 'splash-3', splashBig: 'splash-big',
+  cannon1: 'cannon-1', cannon2: 'cannon-2', boom: 'cannon-boom', explosion1: 'explosion-1', explosion2: 'explosion-2',
+  hullHit1: 'hull-hit-1', hullHit2: 'hull-hit-2', wreckage: 'wreckage', crate: 'crate', mineDrop: 'mine-drop',
+} as const;
+type Clip = keyof typeof FILES;
+
+export interface SoundSettings { music: number; effects: number; muted: boolean }
+
+/** Music, guns and splashes come from CC0 files. The engine, boost and sonar are made here in code. */
+export class Sound {
+  readonly settings: SoundSettings = { music: 0.6, effects: 0.8, muted: false };
+  private ctx: AudioContext | null = null;
+  private readonly clips = new Map<Clip, AudioBuffer>();
+  private master!: GainNode;
+  private musicGain!: GainNode;
+  private effectsGain!: GainNode;
+  /** Other boats' sounds. They go through the muffle, so a dive shuts out the battle. */
+  private worldGain!: GainNode;
+  /** Where the event being played happened. Null for the player's own. */
+  private place: { near: number; pan: number } | null = null;
+  private alarmIn = 0;
+  /** Everything above water passes through here and is muffled during a dive. */
+  private muffle!: BiquadFilterNode;
+  private engine!: { low: OscillatorNode; high: OscillatorNode; filter: BiquadFilterNode; gain: GainNode };
+  private waterGain!: GainNode;
+  /** War drums that come in with speed, drifting and boosting. */
+  private drumGain!: GainNode;
+  private heat = 0;
+  private bubbleGain!: GainNode;
+  private noise!: AudioBuffer;
+  private rev = 0;
+
+  constructor() {
+    try {
+      Object.assign(this.settings, JSON.parse(localStorage.getItem('full-fathom-fight-sound') ?? '{}'));
+    } catch { /* Storage can be blocked. The defaults are fine. */ }
+  }
+
+  /** Browsers only allow sound after a click or key press, so call this from one. */
+  async start(): Promise<void> {
+    if (this.ctx) return;
+    const ctx = (this.ctx = new AudioContext());
+    const gain = (to: AudioNode, value: number) => {
+      const g = ctx.createGain();
+      g.gain.value = value;
+      g.connect(to);
+      return g;
+    };
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.connect(ctx.destination);
+    this.master = gain(limiter, 1);
+    this.muffle = ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 20000;
+    this.muffle.connect(this.master);
+    this.musicGain = gain(this.muffle, 0);
+    this.effectsGain = gain(this.master, 1);
+    this.worldGain = gain(this.muffle, 1);
+    this.applySettings();
+
+    this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 300;
+    const engineGain = gain(this.effectsGain, 0);
+    filter.connect(engineGain);
+    const osc = (type: OscillatorType, level: number) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.connect(gain(filter, level));
+      o.start();
+      return o;
+    };
+    this.engine = { low: osc('sawtooth', 0.5), high: osc('square', 0.22), filter, gain: engineGain };
+
+    await Promise.all(
+      (Object.keys(FILES) as Clip[]).map(async (name) => {
+        try {
+          const file = await fetch(`./audio/${FILES[name]}.ogg`);
+          this.clips.set(name, await ctx.decodeAudioData(await file.arrayBuffer()));
+        } catch (err) {
+          console.warn(`No sound for ${name}`, err);
+        }
+      }),
+    );
+    this.loop('music', gain(this.musicGain, 0.75));
+    this.drumGain = gain(this.musicGain, 0);
+    this.loop('drums', this.drumGain);
+    this.waterGain = gain(this.effectsGain, 0);
+    this.loop('water', this.waterGain);
+    this.bubbleGain = gain(this.effectsGain, 0);
+    this.loop('bubbles', this.bubbleGain);
+  }
+
+  applySettings(): void {
+    try {
+      localStorage.setItem('full-fathom-fight-sound', JSON.stringify(this.settings));
+    } catch { /* Not saved. Nothing else breaks. */ }
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.settings.muted ? 0 : 1, t, 0.03);
+    this.musicGain.gain.setTargetAtTime(this.settings.music, t, 0.05);
+    this.effectsGain.gain.setTargetAtTime(this.settings.effects, t, 0.05);
+    this.worldGain.gain.setTargetAtTime(this.settings.effects, t, 0.05);
+  }
+
+  setPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    void (paused ? this.ctx.suspend() : this.ctx.resume());
+  }
+
+  private loop(name: Clip, to: AudioNode): void {
+    const buffer = this.clips.get(name);
+    if (!buffer) return;
+    const s = this.ctx!.createBufferSource();
+    s.buffer = buffer;
+    s.loop = true;
+    s.connect(to);
+    s.start();
+  }
+
+  /** Sends a sound to the right side and distance. */
+  private out(g: GainNode): void {
+    if (!this.place) { g.connect(this.effectsGain); return; }
+    const pan = this.ctx!.createStereoPanner();
+    const fade = this.ctx!.createGain();
+    pan.pan.value = this.place.pan;
+    fade.gain.value = this.place.near;
+    g.connect(fade).connect(pan).connect(this.worldGain);
+  }
+
+  private play(name: Clip, volume: number, rate = 1): void {
+    const buffer = this.clips.get(name);
+    if (!this.ctx || !buffer) return;
+    const s = this.ctx.createBufferSource();
+    const g = this.ctx.createGain();
+    s.buffer = buffer;
+    s.playbackRate.value = rate * (0.94 + Math.random() * 0.12);
+    g.gain.value = volume;
+    s.connect(g);
+    this.out(g);
+    s.start();
+  }
+
+  private tone(from: number, to: number, seconds: number, volume: number, type: OscillatorType = 'triangle', delay = 0): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(to, t + seconds);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(volume, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+    o.connect(g);
+    this.out(g);
+    o.start(t);
+    o.stop(t + seconds + 0.02);
+  }
+
+  private whoosh(from: number, to: number, seconds: number, volume: number): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    const f = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    s.buffer = this.noise;
+    s.loop = true;
+    f.type = 'bandpass';
+    f.Q.value = 0.9;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + seconds);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(volume, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+    s.connect(f).connect(g);
+    this.out(g);
+    s.start(t);
+    s.stop(t + seconds + 0.05);
+  }
+
+  /** `me` is the player's boat and `facing` the way the camera looks, for volume and left or right. */
+  onEvent(e: GameEvent, me: BoatState, facing: number): void {
+    if (!this.ctx || !this.worldGain) return;
+    const own = e.boat === me.id;
+    const dx = e.x - me.x, dz = e.z - me.z;
+    const d = Math.hypot(dx, dz);
+    const near = own ? 1 : clamp(1 - d / 150, 0, 1) ** 2;
+    this.place = own ? null : { near, pan: clamp(((dz * Math.sin(facing) - dx * Math.cos(facing)) / Math.max(d, 12)) * 0.8, -0.8, 0.8) };
+    if (near > 0.03) this.sounds(e, own, me.id);
+    this.place = null;
+  }
+
+  private sounds(e: GameEvent, own: boolean, me: number): void {
+    const any = (...names: Clip[]) => names[Math.floor(Math.random() * names.length)]!;
+    const splash = any('splash1', 'splash2', 'splash3');
+    switch (e.type) {
+      case 'land': this.play(splash, clamp(e.impact / 7, 0.35, 1.3)); if (own) this.tone(110, 45, 0.18, clamp(e.impact / 22, 0.08, 0.4), 'sine'); break;
+      case 'bump': this.tone(150, 48, 0.22, 0.5, 'square'); this.play(splash, 0.6); break;
+      case 'driftLevel': if (!own) break; this.whoosh(e.level === 1 ? 240 : 420, e.level === 1 ? 900 : 1700, 0.28, 0.35); this.tone(e.level === 1 ? 82 : 110, e.level === 1 ? 88 : 122, 0.25, 0.3, 'sawtooth'); break;
+      case 'boost': this.whoosh(180, 2200, 0.9, 0.5 * e.level); this.tone(48, 95, 0.7, 0.3 * e.level, 'sawtooth'); this.tone(70, 30, 0.35, 0.5, 'sine'); break;
+      case 'diveStart': this.play('splashBig', 0.8, 0.75); if (own) this.tone(120, 38, 0.6, 0.45, 'sine'); break;
+      case 'diveUnder': if (own) { this.play('bubble', 0.6, 0.6); this.sonar(0.12); } break;
+      case 'foamWarning': this.play('bubble', own ? 0.6 : 1.4, 0.8); if (own) this.tone(45, 90, 0.5, 0.35, 'sine'); break;
+      case 'surfaced': this.play('splashBig', 1.2, 0.85); this.play('splash3', 0.8, 0.7); this.tone(85, 32, 0.45, 0.5, 'sine'); break;
+      case 'diveDenied': if (own) this.tone(190, 130, 0.14, 0.2, 'square'); break;
+      case 'fire': this.play(any('cannon1', 'cannon2'), own ? 0.5 : 0.75); this.tone(130, 38, 0.16, own ? 0.55 : 0.3, 'sine'); break;
+      case 'shotSplash': this.play(splash, 0.5, 1.25); break;
+      case 'shotBlocked': this.play(any('explosion1', 'explosion2'), 0.4, 1.3); break;
+      case 'hit':
+        this.play(any('hullHit1', 'hullHit2'), 0.9, own ? 0.8 : 1);
+        if (e.cause === 'cannon') this.play('explosion2', 0.5, 1.15);
+        if (own) this.tone(95, 34, 0.3, 0.6, 'sine');
+        // A dry tick tells the player their shot counted, however far away.
+        if (e.by === me && !own) { this.place = null; this.tone(1500, 1150, 0.06, 0.2, 'square'); }
+        break;
+      case 'protected': this.tone(900, 1300, 0.12, 0.12, 'triangle'); break;
+      case 'ram': this.play('hullHit1', clamp(e.impact / 14, 0.3, 1.3), 0.7); break;
+      case 'explode': this.play('boom', 1, 0.9); this.play('explosion1', 0.9, 0.85); this.play('splashBig', 0.8, 0.8); break;
+      case 'sink':
+        this.play('boom', 1.2, 0.72); this.play('explosion1', 1, 0.65); this.play('wreckage', 0.8, 0.8);
+        if (e.by === me && !own) { this.place = null; this.tone(220, 440, 0.35, 0.22, 'sawtooth'); this.tone(330, 660, 0.45, 0.16, 'triangle', 0.1); }
+        break;
+      case 'respawn': if (own) { this.sonar(0.14); this.whoosh(200, 900, 0.5, 0.3); } break;
+      case 'pickup': this.play('crate', own ? 0.8 : 0.4); if (own) { this.tone(420, 430, 0.1, 0.16); this.tone(630, 640, 0.18, 0.16, 'triangle', 0.09); } break;
+      case 'torpedoFire': this.whoosh(900, 160, 0.6, 0.8); this.play(splash, 0.8, 0.8); this.tone(210, 90, 0.4, 0.3, 'sawtooth'); break;
+      case 'mineDrop': this.play('mineDrop', 0.45, 0.8); this.play(splash, 0.35, 1.2); break;
+    }
+  }
+
+  /** A sonar ping with two fading echoes. */
+  private sonar(volume: number): void {
+    [1, 0.35, 0.13].forEach((v, i) => this.tone(1180, 1165, 1.1, volume * v, 'sine', i * 0.34));
+  }
+
+  /** Call when the dive cooldown ends. */
+  diveReady(): void {
+    this.sonar(0.16);
+  }
+
+  /** `torpedo` is how close an incoming torpedo is, or null. */
+  update(b: BoatState, throttle: number, dt: number, torpedo: number | null): void {
+    if (!this.ctx || !this.bubbleGain) return;
+    this.alarmIn -= dt;
+    if (torpedo !== null && this.alarmIn <= 0) {
+      // Beeps faster as it closes in.
+      this.tone(980, 960, 0.07, 0.24, 'square');
+      this.alarmIn = clamp(torpedo / 130, 0.09, 0.5);
+    }
+    const t = this.ctx.currentTime;
+    const speed = Math.hypot(b.vx, b.vz) / 24.5;
+    const under = isUnder(b);
+    const heat = under ? 0 : b.boostTime > 0 ? 1 : b.drifting ? 0.8 : clamp((speed - 0.55) * 1.4, 0, 0.6);
+    this.heat += (heat - this.heat) * (1 - Math.exp(-(heat > this.heat ? 2.2 : 0.5) * dt));
+    this.drumGain.gain.setTargetAtTime(this.heat * 0.9, t, 0.1);
+    // Revs jump up in the air, where the propeller has nothing to push.
+    const want = b.sunk ? 0 : b.airborne ? 1.5 : 0.2 + speed * 0.7 + Math.abs(throttle) * 0.2 + (b.boostTime > 0 ? 0.35 : 0) + (b.drifting ? 0.12 : 0);
+    this.rev += (want - this.rev) * (1 - Math.exp(-5 * dt));
+    const pitch = 30 + this.rev * 50;
+    this.engine.low.frequency.setTargetAtTime(pitch, t, 0.03);
+    this.engine.high.frequency.setTargetAtTime(pitch * 1.01, t, 0.03);
+    this.engine.filter.frequency.setTargetAtTime(under ? 130 : 220 + this.rev * 620, t, 0.05);
+    this.engine.gain.gain.setTargetAtTime((b.sunk ? 0 : 0.05 + this.rev * 0.09) * (under ? 0.7 : 1), t, 0.05);
+    this.waterGain.gain.setTargetAtTime(under || b.airborne ? 0 : clamp(speed, 0.12, 1) * 1.6, t, 0.08);
+    this.bubbleGain.gain.setTargetAtTime(under ? 2.4 : 0, t, 0.1);
+    this.muffle.frequency.setTargetAtTime(under ? 480 : 20000, t, under ? 0.06 : 0.12);
+  }
+}

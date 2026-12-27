@@ -1,0 +1,5 @@
+{
+  "light":    { "health": 80,  "topSpeed": 28,   "accel": 20, "turnRate": 1.7,  "mass": 0.8, "ramDamage": 0.8, "maxDiveTime": 6.5 },
+  "balanced": { "health": 100, "topSpeed": 24.5, "accel": 18, "turnRate": 1.4,  "mass": 1.0, "ramDamage": 1.0, "maxDiveTime": 6.0 },
+  "heavy":    { "health": 130, "topSpeed": 21,   "accel": 15, "turnRate": 1.15, "mass": 1.4, "ramDamage": 1.3, "maxDiveTime": 5.5 }
+}

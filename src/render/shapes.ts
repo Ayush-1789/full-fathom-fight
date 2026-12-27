@@ -1,0 +1,105 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+type V3 = readonly [number, number, number];
+export interface Place { at?: V3; turn?: V3; scale?: V3 }
+/** One slice through a hull. Points run from the keel up to the deck, on the +x side. */
+export interface Section { z: number; points: readonly (readonly [number, number])[] }
+
+/** A box whose top can be a different size, for angled armour and bunkers. */
+export function frustum(bottom: { x: number; z0: number; z1: number; y: number }, top: { x: number; z0: number; z1: number; y: number }): THREE.BufferGeometry {
+  const b = [[-bottom.x, bottom.y, bottom.z0], [bottom.x, bottom.y, bottom.z0], [bottom.x, bottom.y, bottom.z1], [-bottom.x, bottom.y, bottom.z1]];
+  const t = [[-top.x, top.y, top.z0], [top.x, top.y, top.z0], [top.x, top.y, top.z1], [-top.x, top.y, top.z1]];
+  const faces = [
+    [t[0], t[3], t[2], t[1]], [b[0], b[1], b[2], b[3]],
+    [b[1], b[0], t[0], t[1]], [b[3], b[2], t[2], t[3]],
+    [b[2], b[1], t[1], t[2]], [b[0], b[3], t[3], t[0]],
+  ];
+  const pos: number[] = [];
+  for (const [p, q, r, s] of faces) for (const v of [p, q, r, p, r, s]) pos.push(...v!);
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+}
+
+/** Skins a hull between slices, mirrored to both sides. The deck comes back separately. */
+export function loft(sections: readonly Section[]): { hull: THREE.BufferGeometry; deck: THREE.BufferGeometry } {
+  const hull: number[] = [];
+  const deck: number[] = [];
+  const v = (s: Section, j: number, side: number): V3 => [s.points[j]![0] * side, s.points[j]![1], s.z];
+  const tri = (out: number[], ...p: V3[]) => p.forEach((q) => out.push(...q));
+  for (let i = 0; i < sections.length - 1; i++) {
+    const s0 = sections[i]!, s1 = sections[i + 1]!;
+    const top = s0.points.length - 1;
+    for (let j = 0; j < top; j++) {
+      tri(hull, v(s0, j, 1), v(s0, j + 1, 1), v(s1, j, 1), v(s0, j + 1, 1), v(s1, j + 1, 1), v(s1, j, 1));
+      tri(hull, v(s0, j, -1), v(s1, j, -1), v(s0, j + 1, -1), v(s0, j + 1, -1), v(s1, j, -1), v(s1, j + 1, -1));
+    }
+    tri(deck, v(s0, top, -1), v(s1, top, -1), v(s0, top, 1), v(s1, top, -1), v(s1, top, 1), v(s0, top, 1));
+  }
+  const cap = (s: Section, flip: boolean) => {
+    for (let j = 0; j < s.points.length - 1; j++) {
+      const a = v(s, j, 1), b = v(s, j, -1), c = v(s, j + 1, 1), d = v(s, j + 1, -1);
+      if (flip) tri(hull, b, a, c, d, b, c);
+      else tri(hull, a, b, c, b, d, c);
+    }
+  };
+  cap(sections[0]!, false);
+  cap(sections[sections.length - 1]!, true);
+  const make = (p: number[]) => new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  return { hull: make(hull), deck: make(deck) };
+}
+
+/** Collects simple parts and merges them into one mesh per material, so a whole ship is a few draws. */
+export class Builder<M extends string> {
+  private readonly parts = new Map<M, THREE.BufferGeometry[]>();
+
+  /** textureSize is how many metres one repeat of the texture covers. */
+  constructor(private readonly textureSize = 3) {}
+
+  add(material: M, geometry: THREE.BufferGeometry, place: Place = {}, smooth = false): this {
+    const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    g.applyMatrix4(
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(...(place.at ?? [0, 0, 0])),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...(place.turn ?? [0, 0, 0]))),
+        new THREE.Vector3(...(place.scale ?? [1, 1, 1])),
+      ),
+    );
+    if (!smooth) g.computeVertexNormals();
+    // Flat texture mapping from the side each face points to, so texture scale matches everywhere.
+    const p = g.getAttribute('position'), n = g.getAttribute('normal');
+    const uv = new Float32Array(p.count * 2);
+    for (let i = 0; i < p.count; i += 3) {
+      let nx = 0, ny = 0, nz = 0;
+      for (let k = 0; k < 3; k++) { nx += Math.abs(n.getX(i + k)); ny += Math.abs(n.getY(i + k)); nz += Math.abs(n.getZ(i + k)); }
+      for (let k = i; k < i + 3; k++) {
+        const flat = ny > nx && ny > nz;
+        uv[k * 2] = (nx >= nz && !flat ? p.getZ(k) : p.getX(k)) / this.textureSize;
+        uv[k * 2 + 1] = (flat ? p.getZ(k) : p.getY(k)) / this.textureSize;
+      }
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+    if (!this.parts.has(material)) this.parts.set(material, []);
+    this.parts.get(material)!.push(g);
+    return this;
+  }
+
+  box(material: M, size: V3, place: Place = {}): this {
+    return this.add(material, new THREE.BoxGeometry(...size), place);
+  }
+
+  tube(material: M, radius: number, length: number, place: Place = {}, sides = 12, endRadius = radius): this {
+    return this.add(material, new THREE.CylinderGeometry(endRadius, radius, length, sides), place, true);
+  }
+
+  build(materials: Record<M, THREE.Material>): THREE.Group {
+    const group = new THREE.Group();
+    for (const [name, list] of this.parts) {
+      const mesh = new THREE.Mesh(mergeGeometries(list), materials[name]);
+      mesh.name = name;
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    return group;
+  }
+}
