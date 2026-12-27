@@ -12,6 +12,9 @@
   "shield": { "time": 4 },
   "shockwave": { "damage": 15, "radius": 14, "shove": 20, "lift": 7 },
   "mortar": { "damage": 40, "radius": 8, "delay": 1.5, "range": 75, "blind": 45, "aimAngle": 25, "shove": 10, "lift": 7 },
+  "salvo": { "count": 3, "spread": 9 },
+  "barrage": { "count": 7, "scatter": 9, "every": 0.18, "delay": 1.2, "damage": 22, "radius": 5 },
+  "rapid": { "time": 6, "reload": 0.17, "damage": 7 },
   "crates": { "returnTime": 8, "reach": 2.4, "items": ["torpedo", "mines", "harpoon", "shield", "shockwave", "mortar"] },
   "respawn": { "delay": 3, "protection": 2 },
   "creditTime": 8

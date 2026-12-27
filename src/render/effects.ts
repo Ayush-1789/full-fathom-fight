@@ -6,6 +6,7 @@ import type { World } from '../core/world';
 import type { Frame } from '../session/localSession';
 import type { FoamField } from './foamField';
 import { Look, Particles, type ParticleOptions } from './particles';
+import { strikeAt } from './arsenal';
 import type { Water } from './water';
 
 const HOT = [9, 3.2, 0.7] as const;
@@ -14,6 +15,7 @@ const FLASH = [1.5, 1.5, 1.5] as const;
 const FIRE = [1, 1, 1] as const;
 const DARK = [0.045, 0.045, 0.05] as const;
 const GREY = [0.26, 0.27, 0.29] as const;
+const SIGNAL = [0.42, 0.11, 0.02] as const;
 const ICE = [0.72, 0.9, 1.02] as const;
 const rnd = (a = 1) => (Math.random() * 2 - 1) * a;
 
@@ -134,6 +136,61 @@ export class Effects {
     for (let i = 0; i < 40; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(5), y: 11 + rnd(4), z: z + rnd(5), vx: rnd(17), vy: 6 + Math.random() * 14, vz: rnd(17), size: 0.2 + Math.random() * 0.35, life: 2.4, color: DARK, alpha: 1, gravity: 14, drag: 0.15, floor: 0 });
   }
 
+  /** The deck falls part by part, with water and dust thrown up. */
+  private dropPier(x: number, z: number): void {
+    this.addRing(x, z, 3, 16, 1.1, 0.8);
+    for (let i = 0; i < 4; i++) {
+      this.later.push({ left: 0.5 + ((i * 2 + 1) % 4) * 0.13, act: () => {
+        const px = x + (i - 1.5) * 5.3;
+        this.burst(px, z, 1.9, 6, 12, 0, 0, 2.4);
+        this.foam.stamp(px, z, 5, 0.85);
+      } });
+    }
+    this.dust(x, 3, z, 9, 26);
+  }
+
+  private dust(x: number, y: number, z: number, wide: number, count: number): void {
+    for (let i = 0; i < count; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(wide), y: y + rnd(0.6), z: z + rnd(2.6), vx: rnd(2), vy: 0.5 + Math.random() * 1.5, vz: rnd(3), size: 0.8 + Math.random(), grow: 1.6, life: 1.1 + Math.random() * 1.2, alpha: 0.4, color: GREY, gravity: 0.4, drag: 1.6 });
+  }
+
+  /** Wake, funnel smoke and fire of the supply ship. */
+  private supply(f: Frame, dt: number): void {
+    const s = f.supply;
+    if (!s) return;
+    const sin = Math.sin(s.heading), cos = Math.cos(s.heading), at = (d: number, side = 0) => [s.x + sin * d + cos * side, s.z + cos * d - sin * side] as const;
+    if (s.down < 0) {
+      for (const side of [-2.2, 2.2]) { const [x, z] = at(9, side); this.foam.stamp(x, z, 1.5, 1.5 * dt); }
+      const [x, z] = at(-14);
+      this.foam.stamp(x, z, 2.6, 3 * dt);
+      const [bx, bz] = at(13);
+      if (Math.random() < dt * 40) for (const side of [-1, 1]) this.particles.spawn({ look: Look.Spray, x: bx, y: 0.5, z: bz, vx: sin * 7 + cos * side * 4, vy: 2 + Math.random() * 2, vz: cos * 7 - sin * side * 4, size: 0.5, grow: 1.2, life: 0.7, alpha: 0.7 });
+      const [fx, fz] = at(-12);
+      if (Math.random() < dt * 9) this.particles.spawn({ look: Look.Smoke, x: fx, y: 8.6, z: fz, vx: rnd(0.4), vy: 2, vz: rnd(0.4), size: 0.6, grow: 1.3, life: 2.2, alpha: 0.28, color: GREY, gravity: -0.4, drag: 0.5 });
+    }
+    const hurt = s.down >= 0 ? 1 : 1 - s.health / this.world.config.match.supply.health;
+    if (hurt < 0.2) return;
+    for (let n = dt * hurt * 46; n > Math.random(); n--) {
+      const [x, z] = at(rnd(7) - 2, rnd(1.4)), y = 3.6 + Math.random();
+      if (Math.random() < 0.45) this.particles.spawn({ look: Look.Fire, x, y, z, vx: rnd(0.6), vy: 2.2 + Math.random() * 2, vz: rnd(0.6), size: 0.8 + Math.random() * 0.8, grow: 0.7, life: 0.5 + Math.random() * 0.4, color: FIRE, gravity: -2, drag: 0.8 });
+      else this.particles.spawn({ look: Look.Smoke, x, y: y + 1, z, vx: 1 + rnd(0.8), vy: 3 + Math.random() * 2, vz: 0.6 + rnd(0.8), size: 1.1, grow: 2, life: 2 + Math.random() * 1.4, alpha: 0.4, color: DARK, gravity: -0.6, drag: 0.6 });
+    }
+  }
+
+  /** Smoke behind rockets, and an orange signal over crates of the supply ship. */
+  private trailsOf(f: Frame, dt: number): void {
+    for (const s of f.strikes) {
+      if (s.cause !== 'rocket') continue;
+      const p = strikeAt(s, this.world.config.combat.barrage.delay, 0);
+      if (!p) continue;
+      for (let n = dt * 70; n > Math.random(); n--) this.particles.spawn({ look: Look.Smoke, x: p.x + rnd(0.15), y: p.y, z: p.z + rnd(0.15), vx: rnd(0.4), vy: rnd(0.4), vz: rnd(0.4), size: 0.35, grow: 1, life: 0.7 + Math.random() * 0.4, alpha: 0.4, color: GREY, gravity: -0.2, drag: 1 });
+      this.particles.spawn({ look: Look.Spark, x: p.x, y: p.y, z: p.z, vx: rnd(1), vy: rnd(1), vz: rnd(1), size: 0.16, life: 0.12, color: HOT, gravity: 0 });
+    }
+    for (const c of f.crates) {
+      if (c.left === undefined || Math.random() > dt * 12) continue;
+      this.particles.spawn({ look: Look.Smoke, x: c.x, y: this.world.seaHeightAt(c.x, c.z) + 1.4, z: c.z, vx: 2.2 + rnd(0.3), vy: 1.9 + Math.random() * 0.6, vz: 1.1 + rnd(0.3), size: 0.35, grow: 0.9, life: 2.4, alpha: 0.42, color: SIGNAL, gravity: -0.3, drag: 0.4 });
+    }
+  }
+
   /** Flames and black smoke over burning oil, on damaged rigs and before one blows up. */
   private blaze(dt: number, eye: THREE.Vector3): void {
     const flame = (x: number, y: number, z: number, wide: number, size: number, rate: number) => {
@@ -216,7 +273,7 @@ export class Effects {
         this.sparks(x, sea() + 0.9, z, clamp(e.impact * 1.6, 6, 45), 6 + e.impact * 0.3);
         break;
       case 'explode': {
-        const size = e.kind === 'torpedo' ? 1.35 : e.kind === 'mortar' ? 1.8 : 1.15;
+        const size = e.kind === 'torpedo' ? 1.35 : e.kind === 'mortar' ? (e.small ? 1.1 : 1.8) : 1.15;
         const h = sea();
         this.burst(x, z, 2.2, 5, 17, 0, 0, 0.8);
         this.explosion(x, h, z, size);
@@ -232,7 +289,35 @@ export class Effects {
           this.explosion(x, sea() + 0.6, z, 2.2);
           this.addRing(x, z, 1, this.world.config.breaks.barge!.blast!.radius, 0.7);
           this.foam.stamp(x, z, 6, 0.7);
-        } else this.blowRig(x, z);
+        } else if (e.kind === 'pier') this.dropPier(x, z);
+        else if (e.kind === 'container') { this.burst(x, z, 0.7, 3, 5); this.addRing(x, z, 1, 6, 0.9, 0.6); }
+        else this.blowRig(x, z);
+        break;
+      case 'fuse':
+        if (e.kind === 'pier') { this.dust(x, 2.6, z, 9, 22); this.addRing(x, z, 4, 11, 0.8, 0.5); }
+        break;
+      case 'crash':
+        this.burst(x, z, 2.2, 7, 12, 0, 0, 2.4);
+        this.addRing(x, z, 2, 10, 0.8);
+        this.foam.stamp(x, z, 5, 0.9);
+        break;
+      case 'gunFire': {
+        const a = Math.atan2(e.toX - x, e.toZ - z), px = x + Math.sin(a) * 7.8, pz = z + Math.cos(a) * 7.8;
+        for (let i = 0; i < 12; i++) this.particles.spawn({ look: i < 6 ? Look.Fire : Look.Smoke, x: px, y: 10.6, z: pz, vx: Math.sin(a) * (4 + i * 2) + rnd(1.5), vy: 1 + rnd(1), vz: Math.cos(a) * (4 + i * 2) + rnd(1.5), size: i < 6 ? 1.1 : 0.9, grow: 2.6, life: i < 6 ? 0.18 : 1.3, alpha: i < 6 ? 1 : 0.45, color: i < 6 ? FLASH : GREY, gravity: -0.3, drag: 2.4 });
+        this.flash(px, 10, pz, 1400);
+        break;
+      }
+      case 'supplyDrop':
+        this.burst(x, z, 1.2, 4, 8);
+        this.addRing(x, z, 1, 7, 0.8, 0.9);
+        break;
+      case 'supplySunk':
+        this.explosion(x, 4, z, 3);
+        this.addRing(x, z, 2, 18, 1);
+        for (let i = 0; i < 5; i++) this.later.push({ left: 0.4 + i * 0.6, act: () => { const px = x + rnd(6), pz = z + rnd(6); this.explosion(px, 3, pz, 1.4 + Math.random()); this.burst(px, pz, 1.2, 5, 9); } });
+        break;
+      case 'barrage':
+        for (let i = 0; i < 7; i++) this.later.push({ left: i * 0.18, act: () => { for (let k = 0; k < 4; k++) this.particles.spawn({ look: k ? Look.Smoke : Look.Fire, x: x + rnd(0.6), y: y + 2, z: z + rnd(0.6), vx: rnd(2), vy: k ? 1 : 6, vz: rnd(2), size: 0.7, grow: 2, life: k ? 1 : 0.2, alpha: k ? 0.4 : 1, color: k ? GREY : FLASH, gravity: 0, drag: 2 }); this.flash(x, y + 2, z, 240); } });
         break;
       case 'mend':
         this.addRing(x, z, 1, 6, 0.9, 0.6);
@@ -385,6 +470,8 @@ export class Effects {
     if (own) this.seaSpray(f.time, own, dt);
     for (let i = this.later.length - 1; i >= 0; i--) if ((this.later[i]!.left -= dt) <= 0) this.later.splice(i, 1)[0]!.act();
     this.blaze(dt, camera.position);
+    this.supply(f, dt);
+    this.trailsOf(f, dt);
     this.light.intensity *= Math.exp(-11 * dt);
     this.particles.update(dt, camera);
   }

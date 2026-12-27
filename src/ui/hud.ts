@@ -14,8 +14,8 @@ import type { Frame } from '../session/localSession';
 /** The core works in metres per second. The HUD shows knots. */
 const KNOTS = 1.944;
 const RING = 2 * Math.PI * 42;
-const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar' };
-const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil' };
+const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar', salvo: 'Torpedo salvo', barrage: 'Rocket barrage', rapid: 'Autocannon' };
+const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage' };
 const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const make = (className: string, parent: HTMLElement) => {
   const e = document.createElement('div');
@@ -54,6 +54,10 @@ export class Hud {
   private readonly sunkIn = get('sunk-in');
   private readonly sunkHow = get('sunk-how');
   private readonly zoneMarks: HTMLElement[] = [];
+  private readonly radioBox = get('radio');
+  private radioTimer = 0;
+  private gunMark: HTMLElement | null = null;
+  private shipMark: { box: HTMLElement; bar: HTMLElement } | null = null;
   private readonly guideBox = get('guide');
   private readonly guideArrow = this.guideBox.querySelector('i')!;
   private readonly guideText = this.guideBox.querySelector('span')!;
@@ -86,6 +90,18 @@ export class Hud {
     this.rigAt = -9;
     this.toast.classList.remove('show');
     this.sunkBy.textContent = '';
+    this.radioBox.classList.remove('show');
+  }
+
+  /** Writes down what is said over the radio. */
+  caption(who: string, color: string, text: string, seconds: number): void {
+    const name = document.createElement('b');
+    name.textContent = who;
+    name.style.color = color;
+    this.radioBox.replaceChildren(name, ` ${text}`);
+    this.radioBox.classList.add('show');
+    clearTimeout(this.radioTimer);
+    this.radioTimer = window.setTimeout(() => this.radioBox.classList.remove('show'), seconds * 1000 + 700);
   }
 
   private replay(e: HTMLElement): void {
@@ -112,11 +128,17 @@ export class Hud {
     if (e.type === 'streakEnd' && e.by === this.me) this.say(`Ended ${nameOf(e.boat)}'s streak of ${e.count}`, 1.8);
     if (e.type === 'rush') this.say('Final rush. Crates return twice as fast', 2.6);
     if (e.type === 'harpoonHit' && e.by === this.me) this.say(`Hooked ${nameOf(e.boat)}`);
-    if (e.type === 'fuse' && this.world.boats.some((b) => b.id === this.me && Math.hypot(b.x - e.x, b.z - e.z) < 60)) this.say('The rig is about to blow. Get clear', 2.2);
+    if (e.type === 'fuse' && e.kind === 'pier' && this.near(e, 40)) this.say('The pier is falling. Get out from under it', 1.8);
+    if (e.type === 'supplyComes') this.say('Supply ship. Shoot it for rare weapons', 3);
+    if (e.type === 'supplySunk' && e.boat >= 0) this.addRow(e.boat, 'sank the supply ship');
+    if (e.type === 'gunsTaken' && e.boat !== this.me) this.addRow(e.boat, 'took the fort guns');
+    if (e.type === 'fuse' && e.kind === 'rig' && this.world.boats.some((b) => b.id === this.me && Math.hypot(b.x - e.x, b.z - e.z) < 60)) this.say('The rig is about to blow. Get clear', 2.2);
     if (e.boat !== this.me) return;
+    if (e.type === 'gunsTaken') this.say('The fort guns are yours. They fire when you fire', 2.8);
+    if (e.type === 'gunsLost' && !this.world.over) this.say('Fort guns lost', 1.2);
     if (e.type === 'break' && e.kind === 'rig') this.rigAt = this.world.time;
     // A rig takes the barges beside it along. The rig is the news then.
-    if (e.type === 'break' && !(e.kind === 'barge' && this.world.time - this.rigAt < 1)) this.say(e.kind === 'floe' ? 'Through the ice' : e.kind === 'barge' ? 'Fuel barge blown up' : 'You blew up the rig', 1.4);
+    if (e.type === 'break' && e.kind !== 'container' && !(e.kind === 'barge' && this.world.time - this.rigAt < 1)) this.say(e.kind === 'floe' ? 'Through the ice' : e.kind === 'barge' ? 'Fuel barge blown up' : e.kind === 'pier' ? 'You brought down the pier' : 'You blew up the rig', 1.4);
     if (e.type === 'harpoonHit') this.say('Hooked. Boost or dive to break free', 2);
     if (e.type === 'streak') this.say(streakName(e.count), 1.8);
     if (e.type === 'thrown') this.say('Thrown by the wave');
@@ -164,6 +186,43 @@ export class Hud {
     const ours = e.team === this.world.boats.find((b) => b.id === this.me)?.team;
     if (e.type === 'zoneTaken') this.say(`${ours ? 'We took' : 'Red took'} the ${zone.toLowerCase()}`, 1.6);
     else if (ours) this.say(`We lost the ${zone.toLowerCase()}`, 1.6);
+  }
+
+  private near(e: { x: number; z: number }, d: number): boolean {
+    return this.world.boats.some((b) => b.id === this.me && Math.hypot(b.x - e.x, b.z - e.z) < d);
+  }
+
+  /** Puts a name over a place, unless it is off the screen. */
+  private pin(e: HTMLElement, x: number, y: number, z: number): boolean {
+    const p = this.renderer.project(x, y, z);
+    e.hidden = !p || p.x < 30 || p.x > innerWidth - 30;
+    if (p && !e.hidden) e.style.transform = `translate(${p.x.toFixed(1)}px, ${clamp(p.y, innerHeight * 0.2, innerHeight * 0.6).toFixed(1)}px) translate(-50%, -100%)`;
+    return !e.hidden;
+  }
+
+  /** Names over the fort guns and the supply ship. */
+  private targets(b: BoatState, frame: Frame): void {
+    const { guns, timed, config: { match } } = this.world;
+    this.gunMark ??= make('zone', this.labelBox);
+    const d = guns ? Math.hypot(guns.x - b.x, guns.z - b.z) : 0;
+    // Free guns are only worth a word from close by.
+    const show = guns && timed && !this.world.over && (guns.owner >= 0 || (guns.rest === 0 && d < 110));
+    if (!show) this.gunMark.hidden = true;
+    else if (this.pin(this.gunMark, guns.x, 6, guns.z)) {
+      const text = guns.owner === this.me ? `Your fort guns ${Math.ceil(guns.left)} s` : guns.owner >= 0 ? `${nameOf(guns.owner)}: fort guns ${Math.ceil(guns.left)} s`
+        : guns.by === this.me ? `Hold on ${Math.max(1, Math.ceil((1 - guns.hold) * match.guns.captureTime))}` : `${guns.name} ${Math.round(d)} m`;
+      if (this.gunMark.textContent !== text) this.gunMark.textContent = text;
+      this.gunMark.style.setProperty('--c', guns.owner >= 0 ? colorOf(this.world, guns.owner) : '#e9eef2');
+    }
+    if (!this.shipMark) {
+      const box = make('label', this.labelBox);
+      Object.assign(make('name', box), { textContent: 'Supply ship' });
+      this.shipMark = { box, bar: make('fill', make('mini', box)) };
+      box.style.setProperty('--c', '#ffb52a');
+    }
+    const s = frame.supply;
+    if (!s || s.down >= 0) this.shipMark.box.hidden = true;
+    else if (this.pin(this.shipMark.box, s.x, 10, s.z)) this.shipMark.bar.style.transform = `scaleX(${clamp(s.health / match.supply.health, 0, 1)})`;
   }
 
   /** Names over the zones, with their distance. */
@@ -224,6 +283,7 @@ export class Hud {
     this.status(b, dt);
     this.enemies(b, frame);
     this.zones(b);
+    this.targets(b, frame);
 
     const target = !b.sunk && canBeHit(b) ? aimTarget(this.world, this.world.boats.find((o) => o.id === this.me)!) : null;
     const seen = target && frame.boats.find((o) => o.id === target.boat.id);
@@ -359,11 +419,15 @@ export class Hud {
     this.healthLate.style.transform = `scaleX(${this.late})`;
     this.healthBar.dataset.low = String(health < 0.3);
 
-    if (this.shownItem !== (b.item ?? 'none')) {
-      this.shownItem = b.item ?? 'none';
-      this.itemIcon.setAttribute('d', b.item ? ITEM_ICONS[b.item] : '');
-      this.itemLabel.textContent = b.item ? ITEM_NAMES[b.item] : 'No item';
+    // While the autocannon runs, its time left stands in an empty slot.
+    const rapid = !b.item && b.rapid > 0 && !b.sunk, item = b.item ?? (rapid ? 'rapid' : null);
+    const held = rapid ? `Autocannon ${b.rapid.toFixed(1)}` : item ? ITEM_NAMES[item] : 'No item';
+    if (this.shownItem !== held) {
+      this.shownItem = held;
+      this.itemIcon.setAttribute('d', item ? ITEM_ICONS[item] : '');
+      this.itemLabel.textContent = held;
       this.item.classList.toggle('full', !!b.item);
+      this.item.classList.toggle('rare', item === 'salvo' || item === 'barrage' || item === 'rapid');
     }
     this.clock();
     const order = this.world.standings();

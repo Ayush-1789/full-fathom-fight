@@ -6,6 +6,8 @@ import { isUnder, stepDive } from './dive';
 import { wrap } from './math';
 import { waterDepth } from './terrain';
 import { crush, makePieces, stepScenery, type Fire, type Piece } from './scenery';
+import { smoothRoute, stepSupply, type Supply } from './supply';
+import { makeGuns, stepGuns, type Guns } from './guns';
 import { makeZones, stepZones, type Zone } from './zones';
 import { wavePhases, waveHeight } from './waves';
 import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MapConfig, type MatchMode, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo, type Weather } from './types';
@@ -37,6 +39,10 @@ export class World {
   weather: Weather = 'day';
   pieces: Piece[] = [];
   fires: Fire[] = [];
+  guns: Guns | null = null;
+  supply: Supply | null = null;
+  /** The supply ship's course on this map. */
+  route: { x: number; z: number }[] = [];
   private readonly calmAmplitude: number;
   /** Points of the two teams. */
   teamScore: [number, number] = [0, 0];
@@ -51,6 +57,8 @@ export class World {
     this.place = config.map;
     this.calmAmplitude = config.sea.amplitude;
     this.pieces = makePieces(this);
+    this.refreshObstacles();
+    this.guns = makeGuns(this);
     this.phases = wavePhases(config.sea, seed);
     this.plan = planSea(config.match, seed, 0);
     this.crates = makeCrates(this);
@@ -90,7 +98,8 @@ export class World {
 
   /** Broken things no longer stop boats and shots. */
   refreshObstacles(): void {
-    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.pieces.some((p) => p.o === o && p.state !== 'broken'));
+    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden))));
+    if (this.supply && this.supply.down < 0) this.config.map.obstacles.push(this.supply.block);
   }
 
   /** Direction of the searchlight. A second beam points the other way. */
@@ -167,7 +176,7 @@ export class World {
       divePhase: 'surface', phaseTime: 0, underTime: 0, underDistance: 0, submerge: 0,
       diveCooldown: 0, diveArmed: true, diveHeld: false,
       health: this.config.boats[type].health, sunk: false, respawnIn: 0, safeFor: 0, reload: 0,
-      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, burnGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0, streak: 0,
+      item: null, itemHeld: false, shield: 0, rapid: 0, waved: false, seaGrace: 0, burnGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0, streak: 0,
     };
     boat.y = this.rideHeight(boat);
     const i = this.boats.findIndex((b) => b.id === id);
@@ -189,6 +198,9 @@ export class World {
     this.teamScore = [0, 0];
     this.pieces = makePieces(this);
     this.fires = [];
+    this.supply = null;
+    this.guns = makeGuns(this);
+    this.route = this.config.map.route ? smoothRoute(this.config.map.route) : [];
     if (this.pieces.length) this.refreshObstacles();
     this.startTick = this.tick;
     this.seaAt = -1;
@@ -247,6 +259,7 @@ export class World {
     stepRams(this, events);
     stepProjectiles(this, STEP, events);
     stepScenery(this, STEP, events);
+    if (!this.over) { stepGuns(this, STEP, events); stepSupply(this, STEP, events); }
     stepCrates(this, STEP, events);
     if (!this.over) stepZones(this, STEP, events);
     return events;

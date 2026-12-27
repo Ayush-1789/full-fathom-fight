@@ -101,7 +101,7 @@ describe('diving', () => {
   });
 
   it.each([0, 0.7, Math.PI / 2])('slides out after surfacing under things, facing %s', (heading) => {
-    for (const id of ['pier', 'ship', 'wreck']) {
+    for (const id of ['pierB', 'ship', 'wreck']) {
       const g = openWater();
       const o = loadGameConfig().map.obstacles.find((x) => x.id === id)!;
       g.config.map.obstacles = [o];

@@ -3,13 +3,16 @@ import '@fontsource/barlow-condensed/latin-500.css';
 import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow-condensed/latin-700-italic.css';
 import './ui/style.css';
+import { Radio } from './audio/radio';
+import { tension } from './audio/score';
 import { Sound } from './audio/sound';
 import { Bindings, type Action } from './controllers/bindings';
 import { Keyboard } from './controllers/keyboard';
 import { Player } from './controllers/player';
 import { Touch } from './controllers/touch';
+import { STREAK } from './core/combat';
 import { World } from './core/world';
-import { loadBotSettings, loadGameConfig, MAPS } from './data';
+import { loadBotSettings, loadGameConfig, MAPS, ROSTER } from './data';
 import { GameRenderer } from './render/gameRenderer';
 import { LocalSession } from './session/localSession';
 import { Replay } from './session/replay';
@@ -19,6 +22,7 @@ import { Coach } from './ui/coach';
 import { ControlsScreen } from './ui/controlsScreen';
 import { Haptics } from './ui/haptics';
 import { Hud } from './ui/hud';
+import { captainColor } from './ui/names';
 import { MODES, Setup, showResults } from './ui/setup';
 import { TuningPanel } from './ui/tuningPanel';
 
@@ -58,6 +62,10 @@ hud.tapHint = () => touch.on;
 renderer.weather.onStrike = (far) => { if (mode === 'playing') sound.thunder(far); };
 const haptics = new Haptics(PLAYER, () => touch.on);
 const sound = new Sound();
+const radio = new Radio(world, PLAYER, (line, { who, text, seconds }) => {
+  sound.speak(line);
+  if (sound.settings.voices > 0) hud.caption(who, who === 'Crew' ? '#9fd0ff' : captainColor(ROSTER.findIndex((c) => c.name === who)), text, seconds);
+});
 const controls = new ControlsScreen(bindings, touch);
 const coach = new Coach(bindings, config, () => touch.on);
 // Only for testing. The public site has no tuning panel.
@@ -104,6 +112,8 @@ function begin(kind: 'fight' | 'tutorial'): void {
   renderer.reset();
   hud.reset();
   if (!tutorial) hud.say(MODES[world.mode].goal, 3);
+  radio.reset();
+  if (!tutorial) radio.call('crew.start', 3);
   void sound.start();
   void goFullScreen();
   setMode('playing');
@@ -158,13 +168,14 @@ void bindings.readLayout();
 keyboard.onUse = () => touch.use(false);
 touch.onSwitch = () => { coach.refresh(); if (controls.open) controls.close(); };
 
-const slider = (id: string, key: 'music' | 'effects') => {
+const slider = (id: string, key: 'music' | 'effects' | 'voices') => {
   const input = el(id) as HTMLInputElement;
   input.value = String(sound.settings[key]);
   input.addEventListener('input', () => { sound.settings[key] = Number(input.value); sound.applySettings(); });
 };
 slider('music-volume', 'music');
 slider('effects-volume', 'effects');
+slider('voices-volume', 'voices');
 const calm = el('calm-camera') as HTMLInputElement;
 // No shaking behind the title either.
 const setShake = () => (renderer.rig.shakeScale = mode === 'title' || mode === 'setup' || mode === 'over' ? 0 : calm.checked ? 0.15 : 1);
@@ -269,12 +280,16 @@ function frame(now: number): void {
     // The live fight goes on in silence during a replay, except for news about the match.
     if (!film || e.boat === -1) sound.onEvent(e, boat, renderer.rig.facing);
     hud.onEvent(e, view);
+    if (mode === 'playing' && !tutorial) radio.onEvent(e, view);
     panel?.onEvent(e);
   }
   if (mode === 'playing' && tutorial?.update(events, dt)) sound.stepDone();
   coach.update(menu ? null : tutorial);
   if (mode === 'playing' && world.over) {
-    sound.matchOver(showResults(world, PLAYER));
+    const won = showResults(world, PLAYER);
+    sound.matchOver(won);
+    radio.reset();
+    radio.call(won ? 'crew.win' : 'crew.lose', 5);
     setMode('over');
   }
   const cooling = boat.diveCooldown > 0;
@@ -285,8 +300,10 @@ function frame(now: number): void {
   else renderer.render(view, dt, mode === 'over' ? 'over' : menu ? 'menu' : 'play');
   // After the camera has moved, so names and arrows stay on their boats.
   const torpedo = mode === 'playing' ? hud.update(view, dt) : null;
+  if (mode === 'playing' && !tutorial) radio.update(view, dt, torpedo);
   hud.guide(view, tutorial?.guide() ?? null);
-  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health, renderer.weather.storm && !menu);
+  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health, renderer.weather.storm && !menu,
+    mode === 'playing' && !tutorial ? tension(boat, config.boats[boat.type].health, STREAK, world.timed && world.matchTime >= config.match.rush.at) : 0);
 }
 
 void renderer.load().finally(() => {

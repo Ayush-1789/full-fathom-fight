@@ -1,5 +1,6 @@
 import { lerp } from '../core/math';
 import { STEP, type World } from '../core/world';
+import type { Supply } from '../core/supply';
 import type { BoatInput, BoatState, Crate, GameEvent, Harpoon, Mine, Shot, Strike, Tether, Torpedo } from '../core/types';
 
 /** Anything that can drive a boat: keyboard and bots now, online players later. */
@@ -20,6 +21,7 @@ export interface Frame {
   harpoons: Harpoon[];
   tethers: Tether[];
   strikes: Strike[];
+  supply: Supply | null;
 }
 
 const MAX_LAG_STEPS = 15;
@@ -62,6 +64,7 @@ export class LocalSession {
       harpoons: w.harpoons.map((h) => ({ ...h })),
       tethers: w.tethers.map((t) => ({ ...t })),
       strikes: w.strikes.map((s) => ({ ...s })),
+      supply: w.supply && { ...w.supply },
     });
     if (this.history.length > MAX_LAG_STEPS + 2) this.history.shift();
   }
@@ -111,6 +114,7 @@ export class LocalSession {
       f.boats.filter((b) => (b.id === this.me) === mine).map((b) => blend(before.boats.find((o) => o.id === b.id), b, t));
     const back = STEP * (1 - t);
     const speed = this.world.config.combat.torpedo.speed;
+    const sail = this.world.config.match.supply.speed;
     const reach = this.world.config.combat.harpoon.speed;
     const pick = <T extends { by: number }>(key: 'shots' | 'torpedoes' | 'harpoons' | 'strikes') =>
       [...now[key].filter((s) => s.by === this.me), ...then[key].filter((s) => s.by !== this.me)] as unknown as T[];
@@ -123,7 +127,8 @@ export class LocalSession {
       crates: now.crates,
       harpoons: pick<Harpoon>('harpoons').map((s) => ({ ...s, x: s.x - Math.sin(s.heading) * reach * back, z: s.z - Math.cos(s.heading) * reach * back })),
       tethers: now.tethers,
-      strikes: pick<Strike>('strikes'),
+      strikes: pick<Strike>('strikes').map((s) => ({ ...s, left: s.left + back })),
+      supply: now.supply && { ...now.supply, ...(now.supply.down < 0 && { x: now.supply.x - Math.sin(now.supply.heading) * sail * back, z: now.supply.z - Math.cos(now.supply.heading) * sail * back }) },
     };
   }
 }

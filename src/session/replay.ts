@@ -52,7 +52,7 @@ export class Replay {
       return t ? { ...s, x: lerp(s.x, t.x, k), z: lerp(s.z, t.z, k), ...(s.y === undefined ? {} : { y: lerp(s.y, t.y!, k) }) } : s;
     });
     return {
-      frame: { ...a, time, boats: b.boats.map((n) => blend(a.boats.find((o) => o.id === n.id), n, k)), shots: slide(a.shots, b.shots), torpedoes: slide(a.torpedoes, b.torpedoes), harpoons: slide(a.harpoons, b.harpoons) },
+      frame: { ...a, time, boats: b.boats.map((n) => blend(a.boats.find((o) => o.id === n.id), n, k)), shots: slide(a.shots, b.shots), torpedoes: slide(a.torpedoes, b.torpedoes), harpoons: slide(a.harpoons, b.harpoons), strikes: a.strikes.map((s) => ({ ...s, left: s.left - k / 30 })), supply: a.supply && b.supply ? { ...b.supply, x: lerp(a.supply.x, b.supply.x, k), z: lerp(a.supply.z, b.supply.z, k) } : b.supply },
       events,
       dt: passed,
     };

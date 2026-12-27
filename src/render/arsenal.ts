@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import type { World } from '../core/world';
-import type { ItemType } from '../core/types';
+import type { ItemType, Strike } from '../core/types';
 import type { Frame } from '../session/localSession';
 import { glow, texture } from './materials';
 import { Builder } from './shapes';
 
 const MAX_MINES = 90;
-const MAX_SHELLS = 40;
+const MAX_SHELLS = 60;
+/** Crates of the supply ship, beside the ones that are always there. */
+const RARE_CRATES = 6;
 
 /** Small line pictures for crates, drawn once on a canvas. The HUD uses the same paths. */
 export const ITEM_ICONS: Record<ItemType, string> = {
@@ -15,8 +17,19 @@ export const ITEM_ICONS: Record<ItemType, string> = {
   harpoon: 'M3 21 17 7M21 3l-7.5 2 5.500 5.500zM3 21c-1-3.500 3-3 2-6.500M8 21c1-2 0-3-1-4',
   shield: 'M12 2.500 20 5.500v6c0 5-3.400 8.400-8 10-4.600-1.600-8-5-8-10v-6zM12 7v9M8.500 11h7',
   shockwave: 'M12 10.500a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3M7.800 7.800a6 6 0 0 0 0 8.400M16.200 7.800a6 6 0 0 1 0 8.400M4.600 4.600a10.500 10.500 0 0 0 0 14.800M19.400 4.600a10.500 10.500 0 0 1 0 14.800',
+  salvo: 'M4 5.500h11c2.500 0 4 1 4 1.500s-1.500 1.500-4 1.500H4zM4 10.500h13c2.500 0 4 1 4 1.500s-1.500 1.500-4 1.500H4zM4 15.500h11c2.500 0 4 1 4 1.500s-1.500 1.500-4 1.500H4z',
+  barrage: 'M4 20 9 11M4 20l1.500-3.800M4 20l3.300-2.300M10 21l5-9M10 21l1.500-3.800M10 21l3.300-2.300M9 11c.2-2.500 1.200-4 3-5 .5 2 0 3.800-1.500 5.800zM15 12c.2-2.500 1.200-4 3-5 .5 2 0 3.800-1.500 5.800zM16.500 21l1.700-3',
+  rapid: 'M3 9.500h7v5H3zM10 10.700h11M10 13.300h11M21 10v4M5 14.500 4 19.500M8 14.500l1 5M14 7V4.500M17.500 7V4.500M10.500 7V4.500',
   mortar: 'M4 20.500h9M6 20l3.500-9.500 4 1.500L10.500 20M12 8.500C13.500 4 18 3.500 20 8.500M20 8.500l-2.300-1M20 8.500l.8-2.400M20 13.500v.1M17.500 16.500h5',
 };
+
+/** Where a fort shell or rocket is on its way. Null before it is fired. Mortar shells are only seen on their last part down. */
+export function strikeAt(s: Strike, flight: number, ground: number): { x: number; y: number; z: number } | null {
+  if (s.cause === 'mortar') return s.left < 0.55 ? { x: s.x, y: ground + s.left * 95, z: s.z } : null;
+  if (s.left > flight) return null;
+  const t = 1 - s.left / flight, from = s.cause === 'gun' ? 10 : 2.4;
+  return { x: s.fromX + (s.x - s.fromX) * t, y: from + (ground - from) * t + (s.cause === 'gun' ? 34 : 78) * t * (1 - t), z: s.fromZ + (s.z - s.fromZ) * t };
+}
 
 function iconTexture(item: ItemType): THREE.Texture {
   const c = document.createElement('canvas');
@@ -111,11 +124,14 @@ export class Arsenal {
   private readonly shells = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.075, 1.5, 3, 8).rotateX(Math.PI / 2), glow('#ff9a3a', 14), MAX_SHELLS);
   private readonly mines = new THREE.InstancedMesh(mineGeometry(), new THREE.MeshStandardMaterial({ color: '#23282d', metalness: 0.55, roughness: 0.45 }), MAX_MINES);
   private readonly mineLamps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff' }), MAX_MINES);
-  private readonly torpedoes = Array.from({ length: 10 }, () => makeTorpedo());
+  private readonly torpedoes = Array.from({ length: 14 }, () => makeTorpedo());
+  private readonly gold = new THREE.Color('#ffb52a').multiplyScalar(2.2);
+  private readonly plain = new THREE.Color('#ffd9a0').multiplyScalar(1.6);
+  private readonly last = new THREE.Vector3();
   private readonly crates: { body: THREE.Group; icon: THREE.Sprite; shown: number }[] = [];
   private readonly icons = Object.fromEntries((Object.keys(ITEM_ICONS) as ItemType[]).map((i) => [i, iconTexture(i)])) as Record<ItemType, THREE.Texture>;
   private readonly harpoons = Array.from({ length: 4 }, () => makeHarpoon());
-  private readonly bombs = Array.from({ length: 4 }, () => new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.7, 4, 10), glow('#ff5a24', 7)));
+  private readonly bombs = Array.from({ length: 16 }, () => new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.7, 4, 10), glow('#ff5a24', 7)));
   private readonly ropes = Array.from({ length: 6 }, () => new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1, 5).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#b9a582', roughness: 0.9, emissive: '#4a3a20' })));
   private readonly shields = Array.from({ length: 8 }, () => makeShield());
   private readonly m = new THREE.Matrix4();
@@ -128,7 +144,7 @@ export class Arsenal {
     for (const mesh of [this.shells, this.mines, this.mineLamps]) { mesh.frustumCulled = false; this.group.add(mesh); }
     this.group.add(...this.torpedoes, ...this.harpoons, ...this.bombs, ...this.ropes, ...this.shields);
     const crate = makeCrate();
-    for (let i = 0; i < world.crates.length; i++) {
+    for (let i = 0; i < world.config.map.crates.length + RARE_CRATES; i++) {
       const body = crate.clone();
       const icon = new THREE.Sprite(new THREE.SpriteMaterial({ color: new THREE.Color('#ffd9a0').multiplyScalar(1.6), transparent: true, depthWrite: false, fog: false }));
       icon.renderOrder = 6;
@@ -177,11 +193,16 @@ export class Arsenal {
       r.scale.set(1, 1, v.length());
       r.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.normalize());
     });
-    // A mortar shell is only seen on its last part down.
     this.bombs.forEach((g, i) => {
       const s = f.strikes[i];
-      g.visible = !!s && s.left < 0.55;
-      if (s) g.position.set(s.x, sea(s.x, s.z) + s.left * 95, s.z);
+      const ground = s ? sea(s.x, s.z) : 0, flight = s?.cause === 'rocket' ? world.config.combat.barrage.delay : s?.delay ?? 1;
+      const at = s && strikeAt(s, flight, ground);
+      g.visible = !!at;
+      if (!s || !at) return;
+      g.position.set(at.x, at.y, at.z);
+      const before = s.cause === 'mortar' ? null : strikeAt({ ...s, left: Math.min(flight, s.left + 0.02) }, flight, ground);
+      if (before) g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.copy(g.position).sub(this.last.set(before.x, before.y, before.z)).normalize()); else g.quaternion.identity();
+      g.scale.setScalar(s.cause === 'rocket' ? 0.7 : 1);
     });
     this.shields.forEach((g, i) => {
       const b = f.boats[i];
@@ -222,12 +243,16 @@ export class Arsenal {
       const y = sea(s.x, s.z), e = 1.2;
       c.body.position.set(s.x, y + 0.1, s.z);
       c.body.rotation.set(-(sea(s.x, s.z + e) - y) / e, i * 1.1 + f.time * 0.12, (sea(s.x + e, s.z) - y) / e);
-      c.body.scale.setScalar(c.shown);
+      // Blinks and settles before it goes under.
+      const rare = s.left !== undefined, going = rare && s.left! < 7;
+      if (rare) c.body.position.y -= Math.max(0, 1.5 - s.left!) * 1.3;
+      c.body.scale.setScalar(c.shown * (rare ? 1.3 : 1));
       const d = Math.hypot(camera.position.x - s.x, camera.position.z - s.z);
       c.icon.position.set(s.x, y + 3 + Math.sin(f.time * 2 + i) * 0.12, s.z);
-      c.icon.scale.setScalar(Math.max(1.5, d * 0.032) * c.shown);
+      c.icon.scale.setScalar(Math.max(1.5, d * 0.032) * c.shown * (rare ? 1.45 : 1));
+      c.icon.material.color.copy(rare ? this.gold : this.plain);
       c.icon.material.map = this.icons[s.item];
-      c.icon.material.opacity = Math.min(1, Math.max(0, (d - 5) / 8)) * Math.min(1, Math.max(0.0, (150 - d) / 40));
+      c.icon.material.opacity = Math.min(1, Math.max(0, (d - 5) / 8)) * Math.min(1, Math.max(0.0, ((rare ? 260 : 150) - d) / 40)) * (going && (f.time * 3) % 1 < 0.4 ? 0.25 : 1);
     });
   }
 }

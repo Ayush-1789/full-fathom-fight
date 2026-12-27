@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { seededRandom } from '../core/math';
-import type { ObstacleConfig } from '../core/types';
 import { glow, outdoor, scanned } from './materials';
 import { skyUniforms } from './sky';
 import { Builder, frustum, loft, type Section } from './shapes';
@@ -21,13 +20,14 @@ const shipMaterials = (): Record<ShipMaterial, THREE.Material> => {
   };
 };
 
-type Ship = 'cargo' | 'wreck' | 'tanker' | 'icebreaker';
+type Ship = 'cargo' | 'wreck' | 'tanker' | 'icebreaker' | 'supply';
 
 /** A ship 62 m long, facing +z. Waterline at y = 0. */
 export function makeFreighter(kind: Ship = 'cargo'): THREE.Group {
   const paint = shipMaterials(), wreck = kind === 'wreck';
   if (kind === 'tanker') for (const [m, c] of [[paint.hull, '#23262b'], [paint.deck, '#7c3323']] as const) (m as THREE.MeshStandardMaterial).color.set(c);
   if (kind === 'icebreaker') for (const [m, c] of [[paint.hull, '#96301f'], [paint.red, '#1c2126'], [paint.deck, '#4f5b56'], [paint.white, '#c9c4b6']] as const) (m as THREE.MeshStandardMaterial).color.set(c);
+  if (kind === 'supply') for (const [m, c] of [[paint.hull, '#56616a'], [paint.red, '#b4581c'], [paint.deck, '#3c4448'], [paint.white, '#c4c0b2']] as const) (m as THREE.MeshStandardMaterial).color.set(c);
   // The wreck has lost most of its paint.
   if (wreck) for (const [m, c] of [[paint.hull, '#2c363d'], [paint.white, '#7c766a'], [paint.deck, '#3d2c24']] as const) (m as THREE.MeshStandardMaterial).color.set(c);
   const b = new Builder<ShipMaterial>(6);
@@ -61,7 +61,8 @@ export function makeFreighter(kind: Ship = 'cargo'): THREE.Group {
     const kinds: ShipMaterial[] = ['boxA', 'boxB', 'boxC', 'boxD'];
     for (const z of [-13.5, -6.9, 7.3, 13.9]) {
       for (let col = -1; col <= 1; col++) {
-        const high = 1 + Math.floor(random() * 3);
+        // The outer stacks of three rows carry the containers that can fall off.
+        const tall = 1 + Math.floor(random() * 3), high = col && z !== -13.5 ? 1 : tall;
         for (let k = 0; k < high; k++) b.box(kinds[Math.floor(random() * 4)]!, [2.44, 2.6, 6.1], { at: [col * 2.7, 7.5 + k * 2.65, z] });
       }
     }
@@ -83,7 +84,7 @@ export function makeFreighter(kind: Ship = 'cargo'): THREE.Group {
     b.add('white', new THREE.SphereGeometry(1.7, 16, 10), { at: [2, 11.4, -13] }, true);
   }
   // Deck cranes
-  for (const z of kind === 'cargo' ? [0.4, 19.5] : kind === 'tanker' ? [] : kind === 'icebreaker' ? [7] : [2]) {
+  for (const z of kind === 'cargo' ? [0.4, 19.5] : kind === 'tanker' || kind === 'supply' ? [] : kind === 'icebreaker' ? [7] : [2]) {
     b.tube('white', 0.75, 7, { at: [0, 9.6, z] }, 14, 0.6);
     b.box('white', [2, 1.8, 2.2], { at: [0, 13.6, z] });
     for (const s of [-0.45, 0.45]) b.box('dark', [0.22, 0.34, 11], { at: [s, 15.2, z + (z > 10 ? -5.4 : 5.4)], turn: [(z > 10 ? 1 : -1) * 0.2, 0, 0] });
@@ -149,6 +150,21 @@ export function makeBeam(height: number): THREE.Group {
   return beam;
 }
 
+/** A gun of the fort. It faces +z and turns. The barrel slides back when it fires. */
+export function makeFortGun(): { turret: THREE.Group; barrel: THREE.Group } {
+  const paint = stoneMaterials(), b = new Builder<StoneMaterial>(5), t = new Builder<StoneMaterial>(5);
+  b.add('steel', frustum({ x: 1.6, z0: -1.9, z1: 1.8, y: 0 }, { x: 1.1, z0: -1.5, z1: 0.8, y: 2.1 }));
+  b.box('dark', [0.9, 1, 0.3], { at: [0, 1.45, 1.35] }).box('steel', [0.5, 0.5, 0.7], { at: [0.6, 2.2, -0.4] });
+  for (const s of [-0.38, 0.38]) {
+    t.tube('steel', 0.24, 6.4, { at: [s, 1.55, 4.2], turn: [Math.PI / 2 - 0.1, 0, 0] }, 12, 0.17);
+    t.tube('dark', 0.25, 0.8, { at: [s, 1.86, 7.2], turn: [Math.PI / 2 - 0.1, 0, 0] }, 12);
+  }
+  const turret = b.build(paint), barrel = t.build(paint);
+  turret.add(barrel);
+  turret.traverse((o) => { o.castShadow = false; });
+  return { turret, barrel };
+}
+
 /** Coastal battery: bunkers, two gun positions and a radar tower. Front faces -x, towards the bay. */
 export function makeFort(): { fort: THREE.Group; dish: THREE.Group } {
   const b = new Builder<StoneMaterial>(5);
@@ -163,9 +179,6 @@ export function makeFort(): { fort: THREE.Group; dish: THREE.Group } {
   for (const z of [-15, 11.5]) {
     b.tube('stone', 5, 5, { at: [-3, -0.6, z] }, 24, 4.4);
     b.tube('steel', 1.7, 0.5, { at: [-3, 2.1, z] }, 20);
-    b.add('steel', frustum({ x: 1.5, z0: -1.4, z1: 1.4, y: 0 }, { x: 1, z0: -1, z1: 1, y: 1.9 }), { at: [-3, 2.3, z] });
-    b.tube('steel', 0.2, 6.5, { at: [-7, 3.9, z], turn: [0, 0, Math.PI / 2 - 0.12] }, 12, 0.26);
-    b.tube('dark', 0.28, 0.7, { at: [-10, 4.25, z], turn: [0, 0, Math.PI / 2 - 0.12] }, 12);
   }
   // Radar tower
   const legs = 14;
@@ -191,28 +204,6 @@ export function makeFort(): { fort: THREE.Group; dish: THREE.Group } {
   dish.position.set(7, legs, -9);
   fort.add(dish);
   return { fort, dish };
-}
-
-export function makePier(o: Extract<ObstacleConfig, { kind: 'box' }>): THREE.Group {
-  const b = new Builder<StoneMaterial>(5);
-  const long = o.hx * 2, wide = o.hz * 2;
-  b.box('stone', [long + 4, 0.9, wide], { at: [-2, 3.1, 0] });
-  b.box('stone', [long + 4, 0.5, 0.5], { at: [-2, 3.75, wide / 2 - 0.25] }).box('stone', [long + 4, 0.5, 0.5], { at: [-2, 3.75, -wide / 2 + 0.25] });
-  for (let x = -o.hx + 1.2; x <= o.hx; x += 5.6) {
-    b.box('stone', [1, 0.9, wide - 0.3], { at: [x, 2.3, 0] });
-    for (const s of [-1, 1]) b.tube('steel', 0.42, 14, { at: [x, -4.6, s * (o.hz - 0.8)] }, 12);
-  }
-  for (let x = -o.hx + 4; x <= o.hx; x += 11.2) {
-    b.tube('steel', 0.09, 4.6, { at: [x, 5.8, o.hz - 0.4] }, 8);
-    b.box('steel', [0.1, 0.1, 1.5], { at: [x, 8.05, o.hz - 1] }).box('lamp', [0.24, 0.1, 0.6], { at: [x, 7.95, o.hz - 1.5] });
-  }
-  // Containers stay at the shore end, away from where divers pass.
-  b.box('boxA', [6.1, 2.6, 2.44], { at: [-15, 4.85, 1] }).box('boxC', [6.1, 2.6, 2.44], { at: [-14.6, 7.5, 0.9], turn: [0, 0.06, 0] }).box('boxB', [6.1, 2.6, 2.44], { at: [-15.4, 4.85, -1.6], turn: [0, 0.03, 0] });
-  b.box('lamp', [0.35, 0.35, 0.35], { at: [o.hx - 0.4, 4.3, 0] });
-  const pier = b.build(stoneMaterials());
-  pier.position.set(o.x, 0, o.z);
-  pier.rotation.y = o.rot;
-  return pier;
 }
 
 /** A steel mast with a searchlight, for bays without a lighthouse. */

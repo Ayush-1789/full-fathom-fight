@@ -1,6 +1,9 @@
 import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
 import type { BoatState, GameEvent } from '../core/types';
+import VOICES from '../data/voices.json';
+import type { Line } from './radio';
+import { Score } from './score';
 
 const FILES = {
   music: 'music-enemy-ship-approaching', drums: 'music-war-drums', water: 'water-loop', bubbles: 'bubbles-loop', bubble: 'bubble-1',
@@ -10,16 +13,23 @@ const FILES = {
 } as const;
 type Clip = keyof typeof FILES;
 
-export interface SoundSettings { music: number; effects: number; muted: boolean }
+export interface SoundSettings { music: number; effects: number; voices: number; muted: boolean }
 
 /** Music, guns and splashes come from CC0 files. The engine, boost and sonar are made here in code. */
 export class Sound {
-  readonly settings: SoundSettings = { music: 0.6, effects: 0.8, muted: false };
+  readonly settings: SoundSettings = { music: 0.6, effects: 0.8, voices: 0.9, muted: false };
   private ctx: AudioContext | null = null;
   private readonly clips = new Map<Clip, AudioBuffer>();
   private master!: GainNode;
   private musicGain!: GainNode;
   private effectsGain!: GainNode;
+  private voiceGain!: GainNode;
+  private voices: AudioBuffer | null = null;
+  private speaking: AudioBufferSourceNode | null = null;
+  /** The music steps back while somebody talks. */
+  private talkUntil = 0;
+  private score: Score | null = null;
+  private calmGain!: GainNode;
   /** Other boats' sounds. They go through the muffle, so a dive shuts out the battle. */
   private worldGain!: GainNode;
   /** Where the event being played happened. Null for the player's own. */
@@ -65,6 +75,7 @@ export class Sound {
     this.musicGain = gain(this.muffle, 0);
     this.effectsGain = gain(this.master, 1);
     this.worldGain = gain(this.muffle, 1);
+    this.voiceGain = gain(this.master, 1);
     this.applySettings();
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -117,13 +128,20 @@ export class Sound {
         }
       }),
     );
-    this.loop('music', gain(this.musicGain, 0.75));
+    this.calmGain = gain(this.musicGain, 0.75);
+    this.loop('music', this.calmGain);
     this.drumGain = gain(this.musicGain, 0);
     this.loop('drums', this.drumGain);
+    this.score = new Score(ctx, this.musicGain, this.effectsGain, ctx.currentTime);
     this.waterGain = gain(this.effectsGain, 0);
     this.loop('water', this.waterGain);
     this.bubbleGain = gain(this.effectsGain, 0);
     this.loop('bubbles', this.bubbleGain);
+    try {
+      this.voices = await ctx.decodeAudioData(await (await fetch('./audio/voices.ogg')).arrayBuffer());
+    } catch (err) {
+      console.warn('No radio voices', err);
+    }
   }
 
   applySettings(): void {
@@ -134,8 +152,21 @@ export class Sound {
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(this.settings.muted ? 0 : 1, t, 0.03);
     this.musicGain.gain.setTargetAtTime(this.settings.music, t, 0.05);
+    this.voiceGain.gain.setTargetAtTime(this.settings.voices * 1.15, t, 0.05);
     this.effectsGain.gain.setTargetAtTime(this.settings.effects, t, 0.05);
     this.worldGain.gain.setTargetAtTime(this.settings.effects, t, 0.05);
+  }
+
+  /** Speaks one line over the radio. It cuts off whoever was talking. */
+  speak(line: Line): void {
+    if (!this.ctx || !this.voices || this.settings.voices === 0) return;
+    const [from, seconds] = VOICES[line] as [number, number, string];
+    try { this.speaking?.stop(); } catch { /* It had ended. */ }
+    const s = (this.speaking = this.ctx.createBufferSource());
+    s.buffer = this.voices;
+    s.connect(this.voiceGain);
+    s.start(0, from, seconds);
+    this.talkUntil = this.ctx.currentTime + seconds;
   }
 
   setPaused(paused: boolean): void {
@@ -217,7 +248,7 @@ export class Sound {
   /** `me` is the player's boat and `facing` the way the camera looks, for volume and left or right. */
   onEvent(e: GameEvent, me: BoatState, facing: number): void {
     if (!this.ctx || !this.worldGain) return;
-    const placed = e.type === 'crateBack' || e.type === 'fuse' || e.type === 'break' || e.type === 'mend';
+    const placed = e.type === 'crateBack' || e.type === 'fuse' || e.type === 'break' || e.type === 'mend' || e.type === 'crash' || e.type === 'gunFire' || e.type === 'supplyDrop' || e.type === 'supplySunk';
     const own = !placed && (e.boat === me.id || e.boat === -1);
     const dx = e.x - me.x, dz = e.z - me.z;
     const d = Math.hypot(dx, dz);
@@ -260,12 +291,27 @@ export class Sound {
       case 'respawn': if (own) { this.sonar(0.14); this.whoosh(200, 900, 0.5, 0.3); } break;
       case 'pickup': this.play('crate', own ? 0.8 : 0.4); if (own) { this.tone(420, 430, 0.1, 0.16); this.tone(630, 640, 0.18, 0.16, 'triangle', 0.09); } break;
       case 'torpedoFire': this.whoosh(900, 160, 0.6, 0.8); this.play(splash, 0.8, 0.8); this.tone(210, 90, 0.4, 0.3, 'sawtooth'); break;
-      case 'fuse': for (let i = 0; i < 5; i++) { this.tone(420, 900, 0.24, 0.5, 'square', i * 0.5); this.tone(900, 420, 0.24, 0.5, 'square', 0.25 + i * 0.5); } break;
+      case 'fuse':
+        // Steel groans before the pier falls. A chain snaps on the freighter.
+        if (e.kind === 'pier') { this.play('wreckage', 1.2, 0.6); this.tone(64, 41, 1.1, 0.8, 'sawtooth'); this.tone(143, 97, 0.9, 0.3, 'sawtooth', 0.15); break; }
+        if (e.kind === 'container') { this.play('hullHit2', 0.9, 0.7); this.tone(260, 90, 0.8, 0.35, 'sawtooth'); break; }
+        for (let i = 0; i < 5; i++) { this.tone(420, 900, 0.24, 0.5, 'square', i * 0.5); this.tone(900, 420, 0.24, 0.5, 'square', 0.25 + i * 0.5); } break;
       case 'break':
         if (e.kind === 'floe') { this.play('explosion2', 0.7, 1.5); this.play(splash, 0.9, 0.8); this.whoosh(5200, 900, 0.32, 0.7); this.tone(190, 60, 0.2, 0.5, 'square'); break; }
+        if (e.kind === 'container') { this.play('hullHit1', 0.7, 0.6); this.play('bubble', 0.8, 0.5); break; }
+        if (e.kind === 'pier') { this.play('wreckage', 1.4, 0.55); this.play('boom', 1, 0.6); [0, 0.25, 0.5].forEach((d) => this.tone(80, 26, 0.6, 0.9, 'sine', d)); this.play('splashBig', 1.4, 0.6); break; }
         this.play('boom', 1.5, e.kind === 'rig' ? 0.5 : 0.8); this.play('explosion1', 1.3, e.kind === 'rig' ? 0.5 : 0.8); this.play('wreckage', 1, e.kind === 'rig' ? 0.5 : 0.9);
         this.tone(70, 22, e.kind === 'rig' ? 1.8 : 0.7, 1, 'sine');
         break;
+      case 'crash': this.play('splashBig', 1.4, 0.65); this.play('hullHit1', 0.8, 0.6); this.tone(75, 28, 0.5, 0.8, 'sine'); break;
+      case 'gunFire': this.play('boom', 1.1, 0.95); this.tone(88, 28, 0.5, 0.9, 'sine'); this.tone(1300, 380, 1.1, 0.06, 'sine', 0.1); break;
+      case 'gunsTaken': if (own) { this.tone(196, 196, 0.16, 0.2, 'sawtooth'); this.tone(294, 294, 0.4, 0.2, 'sawtooth', 0.14); } else this.horn(110, 1); break;
+      case 'gunsLost': if (own) this.tone(294, 147, 0.4, 0.18, 'sawtooth'); break;
+      case 'supplyComes': this.horn(116, 2); break;
+      case 'supplyDrop': this.play('wreckage', 0.7, 1.1); this.play('splashBig', 0.8, 1); break;
+      case 'supplySunk': this.play('boom', 1.4, 0.7); this.play('explosion1', 1.1, 0.7); this.play('wreckage', 1, 0.6); break;
+      case 'rapid': if (own) { this.tone(180, 520, 0.5, 0.2, 'sawtooth'); this.play('crate', 0.7, 1.4); } break;
+      case 'barrage': for (let i = 0; i < 7; i++) this.tone(700 - i * 30, 120, 0.4, 0.28, 'sawtooth', i * 0.18); this.whoosh(500, 2600, 1.3, 0.9); break;
       case 'harpoonFire': this.whoosh(1400, 300, 0.3, 0.7); this.play('mineDrop', 0.4, 1.7); break;
       case 'harpoonHit': this.play('hullHit2', 0.9, 1.4); this.tone(300, 170, 0.3, 0.2, 'sawtooth'); break;
       case 'harpoonSnap': this.tone(700, 140, 0.16, 0.3, 'square'); break;
@@ -343,7 +389,7 @@ export class Sound {
   }
 
   /** `torpedo` is how close an incoming torpedo is, or null. `sea` is how loud the whirlpool or giant wave roars, 0 to 1. */
-  update(b: BoatState, throttle: number, dt: number, torpedo: number | null, sea = 0, hull = 100, storm = false): void {
+  update(b: BoatState, throttle: number, dt: number, torpedo: number | null, sea = 0, hull = 100, storm = false, tense = 0): void {
     if (!this.ctx || !this.bubbleGain) return;
     this.alarmIn -= dt;
     if (torpedo !== null && this.alarmIn <= 0) {
@@ -358,7 +404,10 @@ export class Sound {
     const under = isUnder(b);
     const heat = under ? 0 : b.boostTime > 0 ? 1 : b.drifting ? 0.8 : clamp((speed - 0.55) * 1.4, 0, 0.6);
     this.heat += (heat - this.heat) * (1 - Math.exp(-(heat > this.heat ? 2.2 : 0.5) * dt));
-    this.drumGain.gain.setTargetAtTime(this.heat * 0.9, t, 0.1);
+    this.score?.update(tense, b.sunk || tense === 0 ? 0 : clamp(1 - b.health / hull / 0.35, 0, 1), dt);
+    const level = this.score?.level ?? 0, quiet = t < this.talkUntil ? 0.5 : 1;
+    this.drumGain.gain.setTargetAtTime(Math.max(this.heat, under ? level * 0.6 : level) * 0.9 * quiet, t, 0.1);
+    this.calmGain.gain.setTargetAtTime(0.75 * (1 - level * 0.4) * quiet, t, 0.12);
     // Revs jump up in the air, where the propeller has nothing to push.
     const want = b.sunk ? 0 : b.airborne ? 1.5 : 0.2 + speed * 0.7 + Math.abs(throttle) * 0.2 + (b.boostTime > 0 ? 0.35 : 0) + (b.drifting ? 0.12 : 0);
     this.rev += (want - this.rev) * (1 - Math.exp(-5 * dt));

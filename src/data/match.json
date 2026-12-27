@@ -6,5 +6,7 @@
   "wave": { "height": 5.6, "length": 8, "band": 62, "shove": 17, "lift": 7, "damage": 12, "face": 0.62 },
   "rush": { "at": 150, "crateFactor": 2 },
   "zones": { "captureTime": 4, "helper": 0.5, "pointEvery": 2 },
-  "storm": { "waves": 1.35, "sight": 62, "beamTurn": 0.55, "beamWidth": 0.17, "beamReach": 135 }
+  "storm": { "waves": 1.35, "sight": 62, "beamTurn": 0.55, "beamWidth": 0.17, "beamReach": 135 },
+  "supply": { "times": [18, 100], "speed": 10, "health": 120, "crates": 3, "stay": 40, "sinkTime": 6, "rare": ["salvo", "barrage", "rapid"], "hull": { "hx": 2.4, "hz": 13.5 } },
+  "guns": { "captureTime": 3, "time": 25, "rest": 8, "reload": 1.5, "delay": 1.15, "sight": 95, "aimAngle": 25, "blind": 50, "range": 140, "damage": 26, "radius": 6 }
 }

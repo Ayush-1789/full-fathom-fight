@@ -21,6 +21,8 @@
     { "id": "pier",       "name": "Pier",       "x": -16, "z": 57, "radius": 15 },
     { "id": "fort",       "name": "Fort",       "x": 122, "z": 44, "radius": 17 }
   ],
+  "guns": { "name": "Fort guns", "x": 40, "z": 46, "radius": 9, "barrels": [{ "x": 74, "z": 37 }, { "x": 74, "z": 63.5 }] },
+  "route": [[200,-113], [148,-84], [116,-84], [92,-96], [68,-112], [40,-112], [20,-96], [0,-76], [-4,-48], [0,-20], [-20,0], [-48,-4], [-76,-8], [-104,-4], [-124,16], [-128,44], [-136,72], [-148,84], [-200,113]],
   "islands": [
     { "id": "lighthouse", "x": -72, "z": 40,  "rx": 30, "rz": 22, "rot": 0.3,  "wobble": 0.09, "shelf": 30, "top": 7 },
     { "id": "fort",       "x": 80,  "z": 52,  "rx": 27, "rz": 30, "rot": -0.2, "wobble": 0.07, "shelf": 28, "top": 6 },
@@ -31,12 +33,19 @@
     { "id": "spit",       "x": 70,  "z": -14, "rx": 8,  "rz": 17, "rot": 0.35, "wobble": 0.1,  "shelf": 16, "top": -1.4 }
   ],
   "obstacles": [
-    { "id": "pier",   "kind": "box", "x": -24, "z": 36,  "hx": 21,  "hz": 3,  "rot": 0,    "diveUnder": true, "shotsPass": true },
-    { "id": "ship",   "kind": "box", "x": -10, "z": 82,  "hx": 5.2, "hz": 31, "rot": 1.25, "diveUnder": true },
+    { "id": "pierA",  "kind": "box", "x": -34.5, "z": 36, "hx": 10.5, "hz": 3, "rot": 0,   "diveUnder": true, "shotsPass": true, "breaks": "pier" },
+    { "id": "pierB",  "kind": "box", "x": -13.5, "z": 36, "hx": 10.5, "hz": 3, "rot": 0,   "diveUnder": true, "shotsPass": true, "breaks": "pier" },
+    { "id": "ship",   "kind": "box", "x": -10, "z": 82,  "hx": 5.2, "hz": 31, "rot": 1.25, "diveUnder": true, "breaks": "cargo" },
     { "id": "wreck",  "kind": "box", "x": 26,  "z": -14, "hx": 4,   "hz": 12, "rot": -0.5, "diveUnder": true },
     { "id": "rockA",  "kind": "circle", "x": 122,  "z": -22, "r": 6.5, "diveUnder": false },
     { "id": "rockB",  "kind": "circle", "x": -128, "z": -8,  "r": 6.5, "diveUnder": false },
     { "id": "rockC",  "kind": "circle", "x": 16,   "z": -62, "r": 4.5, "diveUnder": false },
-    { "id": "rockD",  "kind": "circle", "x": -56,  "z": 104, "r": 6,   "diveUnder": false }
+    { "id": "rockD",  "kind": "circle", "x": -56,  "z": 104, "r": 6,   "diveUnder": false },
+    { "id": "box1", "kind": "box", "x": 0.6, "z": 94.4, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" },
+    { "id": "box2", "kind": "box", "x": 5.9, "z": 78.4, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" },
+    { "id": "box3", "kind": "box", "x": -5.7, "z": 92.3, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" },
+    { "id": "box4", "kind": "box", "x": -0.4, "z": 76.3, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" },
+    { "id": "box5", "kind": "box", "x": -19.3, "z": 87.8, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" },
+    { "id": "box6", "kind": "box", "x": -14.0, "z": 71.8, "hx": 1.25, "hz": 3.05, "rot": 1.25, "diveUnder": true, "breaks": "container" }
   ]
 }

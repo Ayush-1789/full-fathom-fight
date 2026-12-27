@@ -125,7 +125,8 @@ describe('oil rigs', () => {
     expect(w.config.map.obstacles).toHaveLength(MAPS.oil.obstacles.length);
     w.setPlace(MAPS.harbour, 'day');
     w.startMatch();
-    expect(w.config.map.obstacles).toHaveLength(MAPS.harbour.obstacles.length);
+    // Without the six containers that have not fallen yet.
+    expect(w.config.map.obstacles).toHaveLength(MAPS.harbour.obstacles.length - 6);
   });
 });
 

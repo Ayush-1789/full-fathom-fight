@@ -2,7 +2,7 @@
 
 **Play it: https://ayush-1789.github.io/full-fathom-fight/** on a computer or phone
 
-An 8-boat brawl in the browser where the sea itself is a weapon. You against 7 bots for 3 minutes, with cannons, ramming, surfacing hits and six weapons from crates, in a 320 m bay.
+An 8-boat brawl in the browser where the sea itself is a weapon. You against 7 bots for 3 minutes, with cannons, ramming, surfacing hits six weapons from crates, a supply ship with three rare ones, and a fort whose guns you can take, in a 320 m bay.
 
 ## Run it
 
@@ -35,6 +35,7 @@ Fewest losses breaks a tie. Boats of one team cannot hurt each other. If the sea
 
 | Time played | What happens |
 | --- | --- |
+| 0:18 and 1:40 | A supply ship crosses the bay. It loses a rare crate for every third of its hull, and sinks after 120 damage |
 | 1:00 to 1:20 | A whirlpool or a giant wave, announced 5 seconds before. Boost out of the whirlpool. Point your bow at the wave |
 | 1:30 to 1:45 | The tide falls 2.3 m. Sandbars close shortcuts and there is less room to dive |
 | 2:30 | Final rush. Crates return twice as fast |
@@ -50,13 +51,23 @@ Below half health a boat smokes, leans, turns slower and loses some speed. After
 
 Crates hold a torpedo, mines, a harpoon, a shield, a shockwave or a mortar.
 
+The supply ship's crates smoke orange and sink after 40 seconds. They hold:
+
+| Rare weapon | What it does |
+| --- | --- |
+| Torpedo salvo | Three torpedoes in a fan |
+| Rocket barrage | Seven rockets that land around the target, one after another |
+| Autocannon | The cannon fires very fast for 6 seconds |
+
+Your crew and the other captains talk over the radio, with the words on screen. The music builds up when you are nearly sunk, on a streak or in the final rush. The pause menu has a volume for each.
+
 ## The maps
 
 Each map can be played by day or in a night storm.
 
 | Map | What is special |
 | --- | --- |
-| Harbour | A pier, a fort, and a stranded freighter |
+| Harbour | Stay in the ring by the fort for 3 seconds and its guns fire along with yours for 25 seconds. The pier falls when its legs are shot away, and hits divers below too. Hits on the freighter knock containers overboard, which float in the way for a while |
 | Ice bay | Sea ice blocks slow boats. Ram it at 21 knots or more, or shoot it, and it breaks. It freezes over again after 40 seconds |
 | Oil field | Fuel barges blow up when shot. Rigs sound an alarm first, then explode, sink and leave burning oil. Divers are safe below the flames |
 
@@ -96,12 +107,12 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 
 | Folder | Job |
 | --- | --- |
-| `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide, sea events and storm, `map-*.json` the maps, `breaks.json` what can be destroyed, `bots.json` the bots |
+| `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide, sea events, storm, supply ship and fort guns, `voices.json` the radio lines, `map-*.json` the maps, `breaks.json` what can be destroyed, `bots.json` the bots |
 | `src/core` | The game rules. No graphics, browser or network code |
 | `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, records the replay, and can fake internet lag |
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |
 | `src/render` | Three.js drawing. Reads the core and never changes it |
 | `src/ui`, `src/audio` | Menus, HUD, vibration, tuning panel, sound and music |
-| `tests` | Tests for combat, matches, teams, the replay, sea events, bots, controls, the tutorial, diving, driving and the code rules |
+| `tests` | Tests for combat, matches, breakable scenery, the supply ship, teams, the replay, sea events, bots, controls, the tutorial, diving, driving and the code rules |
 
 The wave formula exists twice: `src/core/waves.ts` for the rules and `src/render/water.ts` for the picture. The whirlpool and giant wave do too, in `src/core/match.ts`. Change both together.

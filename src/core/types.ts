@@ -115,11 +115,22 @@ export interface BreakConfig {
   blast?: { radius: number; damage: number; shove: number; lift: number };
   /** Burning oil left on the water. */
   fire?: { radius: number; time: number };
+  /** Legs under a deck, which shots and torpedoes can hit. */
+  legs?: { every: number; inset: number; radius: number };
+  /** Damage to everyone below when it comes down, divers too. */
+  fall?: number;
+  /** Never breaks. Instead it loses one hidden piece of this kind each time its health runs out. */
+  sheds?: string;
+  /** Not in the water until something sheds it. Then it floats for `life` seconds. */
+  hidden?: boolean;
+  life?: number;
   /** Seconds until it is back. Without this it stays broken for the match. */
   returnAfter?: number;
 }
 
-export type ItemType = 'torpedo' | 'mines' | 'harpoon' | 'shield' | 'shockwave' | 'mortar';
+export type ItemType = 'torpedo' | 'mines' | 'harpoon' | 'shield' | 'shockwave' | 'mortar' | RareItem;
+/** Only the supply ship carries these. */
+export type RareItem = 'salvo' | 'barrage' | 'rapid';
 
 export interface CombatConfig {
   cannon: {
@@ -142,6 +153,12 @@ export interface CombatConfig {
   shockwave: { damage: number; radius: number; shove: number; lift: number };
   /** Lands after `delay` seconds. With nobody in front it lands `blind` metres ahead. */
   mortar: { damage: number; radius: number; delay: number; range: number; blind: number; aimAngle: number; shove: number; lift: number };
+  /** Torpedoes in a fan, `spread` degrees apart. */
+  salvo: { count: number; spread: number };
+  /** Rockets that land one after another around the target. */
+  barrage: { count: number; scatter: number; every: number; delay: number; damage: number; radius: number };
+  /** The cannon fires very fast for a while. */
+  rapid: { time: number; reload: number; damage: number };
   crates: { returnTime: number; reach: number; items: ItemType[] };
   respawn: { delay: number; protection: number };
   /** Seconds in which the last attacker still gets the sink. */
@@ -173,6 +190,10 @@ export interface MatchConfig {
   rush: { at: number; crateFactor: number };
   /** Seconds for one boat to take a zone, how much each extra boat helps, and seconds per point for a held zone. */
   zones: { captureTime: number; helper: number; pointEvery: number };
+  /** The supply ship: when it comes, metres per second, and crates it loses on the way down. */
+  supply: { times: number[]; speed: number; health: number; crates: number; stay: number; sinkTime: number; rare: RareItem[]; hull: { hx: number; hz: number } };
+  /** Fort guns: seconds to take them and seconds of command. Their shells land after `delay`. */
+  guns: { captureTime: number; time: number; rest: number; reload: number; delay: number; sight: number; aimAngle: number; blind: number; range: number; damage: number; radius: number };
   /** Night storm: wave height, how far boats are seen, and the searchlight that shows even divers (radians, metres). */
   storm: { waves: number; sight: number; beamTurn: number; beamWidth: number; beamReach: number };
 }
@@ -211,6 +232,10 @@ export interface MapConfig {
   spawns: { x: number; z: number }[];
   crates: { x: number; z: number }[];
   zones: { id: string; name: string; x: number; z: number; radius: number }[];
+  /** The way of the supply ship, from one edge to the other. */
+  route?: [number, number][];
+  /** Guns on land, and the place on the water where a boat takes command of them. */
+  guns?: { name: string; x: number; z: number; radius: number; barrels: { x: number; z: number }[] };
   islands: IslandConfig[];
   obstacles: ObstacleConfig[];
 }
@@ -294,6 +319,8 @@ export interface BoatState {
   itemHeld: boolean;
   /** Seconds of shield left. */
   shield: number;
+  /** Seconds of rapid fire left. */
+  rapid: number;
   /** The giant wave has already met this boat. */
   waved: boolean;
   /** Seconds until the whirlpool can hurt again. */
@@ -311,18 +338,18 @@ export interface BoatState {
   streak: number;
 }
 
-export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number }
+export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number; damage: number }
 export interface Torpedo { id: number; by: number; x: number; z: number; heading: number; left: number }
 export interface Mine { id: number; by: number; x: number; z: number; age: number }
 export interface Harpoon { id: number; by: number; x: number; y: number; z: number; heading: number; left: number }
 /** A rope between two boats. */
 export interface Tether { by: number; to: number; left: number }
-/** A mortar shell on its way down. */
-export interface Strike { id: number; by: number; x: number; z: number; left: number }
-export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number }
+/** A mortar shell, fort shell or rocket on its way down. */
+export interface Strike { id: number; by: number; x: number; z: number; left: number; delay: number; radius: number; damage: number; cause: 'mortar' | 'gun' | 'rocket'; /** Where it was fired. */ fromX: number; fromZ: number }
+export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number; /** Seconds until a rare crate goes under. Only crates of the supply ship have this. */ left?: number }
 
 /** What did the damage. */
-export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire';
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire' | 'gun' | 'rocket' | 'wreck';
 
 export type SurfaceReason = 'released' | 'timeUp' | 'shallow' | 'shockwave';
 export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';
@@ -355,7 +382,7 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'crateBack'; crate: number }
   | { type: 'torpedoFire'; heading: number }
   | { type: 'mineDrop' }
-  | { type: 'explode'; kind: 'torpedo' | 'mine' | 'mortar' }
+  | { type: 'explode'; kind: 'torpedo' | 'mine' | 'mortar'; small?: boolean }
   | { type: 'harpoonFire'; heading: number }
   | { type: 'harpoonHit'; by: number }
   | { type: 'harpoonSnap'; by: number }
@@ -364,9 +391,19 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'mortarFire'; toX: number; toZ: number }
   | { type: 'thrown' }
   // Scenery. `boat` broke it.
-  | { type: 'fuse'; piece: string }
+  | { type: 'fuse'; piece: string; kind: string }
+  | { type: 'crash'; piece: string }
   | { type: 'break'; piece: string; kind: string }
   | { type: 'mend'; piece: string }
+  // Fort guns and the supply ship. `boat` took them, fired them or sank it.
+  | { type: 'gunsTaken' }
+  | { type: 'gunsLost' }
+  | { type: 'gunFire'; barrel: number; toX: number; toZ: number }
+  | { type: 'supplyComes' }
+  | { type: 'supplyDrop'; item: ItemType }
+  | { type: 'supplySunk' }
+  | { type: 'rapid' }
+  | { type: 'barrage'; toX: number; toZ: number }
   // The match itself. `boat` is -1.
   | { type: 'seaWarning'; kind: SeaEventKind; angle: number }
   | { type: 'seaStart'; kind: SeaEventKind }

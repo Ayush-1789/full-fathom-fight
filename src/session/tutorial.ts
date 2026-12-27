@@ -128,6 +128,8 @@ export class Tutorial {
     // Practice is safe, and nobody has to wait long for the next dive.
     if (!me.sunk) me.health = Math.max(me.health, 60);
     me.diveCooldown = Math.min(me.diveCooldown, 2);
+    // At anchor. Otherwise waves carry it out of the aim of somebody who holds still.
+    if (this.step === 'fire' && this.target) this.target.vx = this.target.vz = 0;
     if (this.rest > 0) {
       this.rest -= dt;
       if (this.rest <= 0) this.next();

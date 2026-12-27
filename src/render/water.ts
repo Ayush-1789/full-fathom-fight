@@ -11,9 +11,9 @@ const MAX_RINGS = 10;
 /** Boats close enough to need a shadow on the water. */
 const SHADOWS = 4;
 /** Circles where mortar shells will land. */
-const MARKS = 6;
-/** Circles of the zones that teams fight over. */
-const ZONES = 3;
+const MARKS = 10;
+/** Circles of the zones that teams fight over, and of the post for the fort guns. */
+const ZONES = 4;
 /** Patches of burning oil that light up the water. */
 const FIRES = 6;
 

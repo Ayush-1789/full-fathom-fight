@@ -111,6 +111,8 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 .slot svg { width: 56px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #item.full { color: var(--text); }
 #item.full .slot { border: 2px solid var(--amber); background: rgb(80 38 10 / 0.6); }
+#item.rare .slot { border: 2px solid #ffc94a; background: rgb(110 72 6 / 0.7); }
+#item.rare .slot svg { stroke: #ffe3a0; }
 #item kbd { margin: 0; }
 #sunk { position: absolute; inset: 0; display: none; align-content: start; padding-top: 17vh; text-align: center; background: radial-gradient(transparent 30%, rgb(6 10 14 / 0.6)); }
 #sunk.on { display: grid; }
@@ -124,7 +126,7 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 #hud::after { bottom: 0; }
 .replay #hud::before { height: 9vh; }
 .replay #hud::after { height: 21vh; }
-.replay #hud > :not(#sunk, #clock, #toast), .replay #touch { visibility: hidden; }
+.replay #hud > :not(#sunk, #clock, #toast, #radio), .replay #touch { visibility: hidden; }
 .replay #clock { opacity: 0; }
 .replay #sunk { z-index: 1; align-content: end; padding: 0 0 2.6vh; background: none; }
 .replay #sunk-by { font-size: 44px; }
@@ -132,6 +134,11 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 
 #toast { position: absolute; left: 0; right: 0; top: 20%; text-align: center; font: italic 700 40px var(--head); opacity: 0; transition: opacity 0.3s; }
 #toast.show { opacity: 1; }
+#radio { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; max-width: 46vw; padding: 5px 16px 7px; background: rgb(9 14 19 / 0.6); font: 600 21px/1.25 var(--head); text-align: center; opacity: 0; transition: opacity 0.2s; }
+#radio.show { opacity: 1; }
+#radio b { margin-right: 4px; }
+.replay #radio { bottom: auto; top: calc(9vh + 14px); }
+.lesson #radio { display: none; }
 
 /* Title and pause */
 .screen { position: fixed; display: none; }
@@ -272,6 +279,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 .touch #feed .row:nth-last-child(n+3) { display: none; }
 .touch #drift { bottom: 18px; width: 180px; margin-left: -90px; font-size: 16px; }
 .touch #toast { font-size: 28px; }
+.touch #radio { bottom: 8px; padding: 2px 10px 4px; font-size: 15px; max-width: 36vw; }
+.touch #hud:has(#drift.on) #radio { bottom: 66px; }
 .touch #sunk-by { font-size: 40px; }
 .touch #hud:has(#sunk.on) #feed { visibility: hidden; }
 .touch.replay #sunk-by { font-size: 28px; }

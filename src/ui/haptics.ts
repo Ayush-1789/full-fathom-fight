@@ -31,21 +31,24 @@ export class Haptics {
   /** `gap` is how far away it happened. */
   onEvent(e: GameEvent, gap = 0): void {
     if (e.type === 'break' && e.kind === 'rig' && gap < 80) this.buzz(4, [160, 60, 110]);
+    if (((e.type === 'break' && e.kind === 'pier') || e.type === 'supplySunk') && gap < 45) this.buzz(3, [110, 50, 70]);
+    if (e.type === 'crash' && gap < 14) this.buzz(3, [90]);
     if (e.type === 'break' && e.kind === 'floe' && e.boat === this.me && gap < 12) this.buzz(2, [45]);
     if (e.type === 'ram' && e.other === this.me && e.impact > 8) this.buzz(4, [130, 40, 90]);
     if (e.boat !== this.me) return;
     switch (e.type) {
       case 'hit':
         if (e.by === this.me) break;
-        if (e.cause === 'torpedo' || e.cause === 'mortar' || e.cause === 'blast') this.buzz(5, [190, 50, 130]);
+        if (e.cause === 'torpedo' || e.cause === 'mortar' || e.cause === 'blast' || e.cause === 'gun' || e.cause === 'wreck') this.buzz(5, [190, 50, 130]);
         else if (e.cause === 'ram' || e.cause === 'surfacing' || e.cause === 'wave') this.buzz(4, [130, 40, 90]);
-        else if (e.cause === 'mine') this.buzz(3, [75]);
+        else if (e.cause === 'mine' || e.cause === 'rocket') this.buzz(3, [75]);
         else if (e.cause === 'shockwave') this.buzz(3, [90]);
         else this.buzz(2, [32]);
         break;
       case 'ram': if (e.impact > 8) this.buzz(3, [70]); break;
       case 'sink': this.buzz(6, [260, 60, 160]); break;
       case 'thrown': this.buzz(4, [130, 40, 90]); break;
+      case 'gunsTaken': this.buzz(1, [30, 40, 30]); break;
       case 'pickup': this.buzz(1, [14]); break;
     }
   }

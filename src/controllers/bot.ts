@@ -126,7 +126,7 @@ export class BotController implements Controller {
     }
 
     // 2. Choose what to do
-    const pull = (c: { x: number; z: number; item: ItemType }) => range(c) * (style.likes?.includes(c.item) ? 0.4 : 1);
+    const pull = (c: { x: number; z: number; item: ItemType; left?: number }) => range(c) * (style.likes?.includes(c.item) || c.left !== undefined ? 0.4 : 1);
     const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => pull(a) - pull(b))[0] ?? null;
     const front = style.leader ? world.standings().find((b) => b.team !== me.team) : undefined;
     const score = (s: Sighting) =>
@@ -138,6 +138,8 @@ export class BotController implements Controller {
       const zone = this.zoneFor(me, range);
       if (zone && !(prey && range(prey) < 30 && random() < 0.6)) this.plan = zone;
       else if (crate && pull(crate) < 25 + 75 * style.crate && random() < 0.25 + style.crate * 0.7 && !(prey && range(prey) < 22)) this.plan = { kind: 'crate', x: crate.x, z: crate.z };
+      else if (this.wantsGuns(range, prey ? range(prey) : 999)) this.plan = { kind: 'zone', x: world.guns!.x, z: world.guns!.z, radius: world.guns!.radius * 0.8, turn: 1 };
+      else if (!me.item && world.supply && world.supply.down < 0 && range(world.supply) < 95 && range(world.supply) > 20 && !(prey && range(prey) < 35) && random() < 0.55) this.plan = { kind: 'roam', x: world.supply.x + world.supply.block.hx * 3, z: world.supply.z };
       else if (prey && (range(prey) < 130 || front?.id === prey.id)) this.plan = { kind: 'attack', id: prey.id };
       else if (this.plan.kind !== 'roam' || range(this.plan) < 20) {
         const p = world.config.map.crates[Math.floor(random() * world.config.map.crates.length)] ?? { x: 0, z: 0 };
@@ -202,7 +204,7 @@ export class BotController implements Controller {
 
     // 5. Items
     this.useItem = false;
-    if (me.item === 'torpedo' && target && !isUnder(me)) {
+    if ((me.item === 'torpedo' || me.item === 'salvo') && target && !isUnder(me)) {
       const lead = leadPoint(me.x, me.z, target, world.config.combat.torpedo.speed);
       if (Math.abs(angle(lead)) < 5 * DEG && range(target) > 9 && range(target) < 62 && random() < 0.3 + settings.skill * 0.4 && this.clearLine(me, target)) this.useItem = true;
     }
@@ -216,6 +218,8 @@ export class BotController implements Controller {
       const eager = 0.15 + settings.skill * 0.4;
       const seen = world.time - target.seen < 0.3;
       if (me.item === 'harpoon' && seen && near > 9 && near < combat.harpoon.range - 3 && off < combat.harpoon.aimAngle * 0.6 * DEG && random() < eager && this.clearLine(me, target)) this.useItem = true;
+      if (me.item === 'rapid' && seen && near < combat.cannon.range && off < 10 * DEG && random() < eager) this.useItem = true;
+      if (me.item === 'barrage' && seen && near > 14 && near < combat.mortar.range - 5 && off < combat.mortar.aimAngle * 0.8 * DEG && random() < eager) this.useItem = true;
       if (me.item === 'mortar' && seen && near > 16 && near < combat.mortar.range - 10 && off < combat.mortar.aimAngle * 0.8 * DEG && random() < eager) this.useItem = true;
     }
     if (!isUnder(me)) {
@@ -232,6 +236,13 @@ export class BotController implements Controller {
     else if (turn < 0.25 || !fast || this.pace < 1) this.drift = false;
   }
 
+  /** Free fort guns nearby, and nobody close enough to disturb. */
+  private wantsGuns(range: (p: { x: number; z: number }) => number, prey: number): boolean {
+    const g = this.world.guns;
+    if (!g || !this.world.timed || g.owner >= 0 || g.rest > 4 || (g.by >= 0 && g.by !== this.boatId)) return false;
+    return g.by === this.boatId || (range(g) < 115 && prey > 30 && this.random() < 0.5);
+  }
+
   /** The zone most worth going to: near, not ours yet, and not already full of friends. */
   private zoneFor(me: BoatState, range: (p: { x: number; z: number }) => number): Plan | null {
     let best: Plan | null = null, bestCost = 170;
@@ -241,6 +252,14 @@ export class BotController implements Controller {
       if (cost < bestCost) { bestCost = cost; best = { kind: 'zone', x: z.x, z: z.z, radius: z.radius, turn: this.random() < 0.5 ? 1 : -1 }; }
     }
     return best;
+  }
+
+  /** The supply ship is straight ahead and nobody better is. */
+  private shipShot(me: BoatState): boolean {
+    const s = this.world.supply;
+    if (!s || s.down >= 0) return false;
+    const d = Math.hypot(s.x - me.x, s.z - me.z);
+    return d < this.world.config.combat.cannon.range - 4 && Math.abs(wrap(Math.atan2(s.x - me.x, s.z - me.z) - me.heading)) < 5 / Math.max(d, 8);
   }
 
   /** Something explosive is straight ahead, with an enemy beside it and nobody friendly near. */
@@ -284,7 +303,7 @@ export class BotController implements Controller {
         if (this.world.depthAt(x, z) < minDepth || (solid && !thin)) cost += weight;
         else if (thin) cost += weight * (Math.hypot(me.vx, me.vz) > thin + 2 ? 0.12 : 0.8);
         if (!under && this.world.fires.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 1)) cost += weight * 0.8;
-        if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.o.x - x, p.o.z - z) < 24)) cost += weight * 0.8;
+        if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.o.x - x, p.o.z - z) < (this.world.config.breaks[p.kind]!.blast ? 24 : p.kind === 'pier' ? 13 : 6))) cost += weight * 0.8;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
@@ -307,9 +326,14 @@ export class BotController implements Controller {
     let steer = clamp(-off * 2.6, -1, 1);
     let throttle = Math.min(this.pace, Math.abs(off) > 1.7 ? 0.55 : 1);
 
+    // Wait at the fort guns instead of sailing through.
+    const guns = this.world.guns;
+    const waiting = !!guns && this.plan.kind === 'zone' && this.plan.x === guns.x && this.plan.z === guns.z && Math.hypot(me.x - guns.x, me.z - guns.z) < guns.radius;
+    if (waiting) throttle = Math.min(throttle, 0.22);
+
     // Wriggle free after getting stuck.
     const speed = Math.hypot(me.vx, me.vz);
-    this.stuckFor = speed < 3 && !me.airborne ? this.stuckFor + STEP : 0;
+    this.stuckFor = speed < 3 && !me.airborne && !waiting ? this.stuckFor + STEP : 0;
     if (this.stuckFor > 1.1) { this.backFor = 0.9; this.stuckFor = 0; }
     if (this.backFor > 0) { this.backFor -= STEP; throttle = -1; steer = -steer || 1; }
 
@@ -321,7 +345,7 @@ export class BotController implements Controller {
       // People do not fire on every single beat.
       this.pauseFire = this.world.config.combat.cannon.reload + this.random() * 1.6 * (1.1 - this.settings.skill);
     }
-    if (!fire && canBeHit(me) && this.pauseFire <= 0 && me.reload <= 0 && this.fuelShot(me)) { fire = true; this.pauseFire = 0.7; }
+    if (!fire && canBeHit(me) && this.pauseFire <= 0 && me.reload <= 0 && (this.fuelShot(me) || this.shipShot(me))) { fire = true; this.pauseFire = 0.7; }
     const item = this.useItem;
     this.useItem = false;
     return { steer, throttle, drift: this.drift && this.backFor <= 0, dive: this.diveFor > 0, fire, item };

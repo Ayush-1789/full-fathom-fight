@@ -14,6 +14,7 @@ import { Finish } from './finish';
 import { Bay } from './bay';
 import { focus } from './materials';
 import { loadSky, makeHills, skyTime } from './sky';
+import { SupplyShip } from './supplyShip';
 import { FIELD_HALF, Water } from './water';
 import { Weather } from './weather';
 
@@ -55,6 +56,7 @@ export class GameRenderer {
   private readonly finish: Finish;
   private readonly boats = new Map<number, BoatView>();
   private readonly arsenal: Arsenal;
+  private readonly supply: SupplyShip;
   private readonly spot = new THREE.Vector3();
   private readonly effects: Effects;
   private slowFor = 0;
@@ -75,8 +77,9 @@ export class GameRenderer {
 
     this.water = new Water(world.config.map, world.config.sea, world.config.match, world.phases);
     this.arsenal = new Arsenal(world);
+    this.supply = new SupplyShip(world);
     this.effects = new Effects(world, this.foam, this.water);
-    this.scene.add(this.weather.group, makeHills(), this.water.mesh, this.arsenal.group, this.effects.particles.mesh, this.effects.light);
+    this.scene.add(this.weather.group, makeHills(), this.water.mesh, this.arsenal.group, this.supply.group, this.effects.particles.mesh, this.effects.light);
 
     this.finish = new Finish(this.renderer, this.scene, this.rig.camera);
 
@@ -156,6 +159,7 @@ export class GameRenderer {
   onEvent(e: GameEvent, frame: Frame): void {
     const b = frame.boats.find((o) => o.id === e.boat);
     this.effects.onEvent(e, b);
+    this.bay.onEvent(e, frame.time);
     const view = this.boats.get(e.boat);
     const own = e.boat === this.me;
     const me = frame.boats.find((o) => o.id === this.me);
@@ -165,14 +169,15 @@ export class GameRenderer {
     if (e.type === 'bump') { view?.bounce(0.8); kick = clamp(e.impact / 20, 0.2, 0.8); }
     if (e.type === 'surfaced') { view?.bounce(-1); kick = 0.4; }
     if (e.type === 'boost') view?.bounce(-0.5 * e.level);
-    if (e.type === 'fire') { view?.bounce(0.35); kick = 0.22; }
+    if (e.type === 'fire') { view?.bounce(b && b.rapid > 0 ? 0.12 : 0.35); kick = b && b.rapid > 0 ? 0.08 : 0.22; }
     if (e.type === 'hit') { view?.bounce(0.7); kick = clamp(e.amount / 35, 0.35, 0.9); }
     if (e.type === 'ram') { view?.bounce(0.9); kick = clamp(e.impact / 30, 0.2, 0.8); }
     if (e.type === 'ram' && e.other === this.me) this.rig.kick(kick);
     if (own) this.rig.kick(kick);
     // Blasts shake everyone close by.
-    if (e.type === 'explode' || e.type === 'sink') this.rig.kick(near * 0.75);
+    if (e.type === 'explode' || e.type === 'sink' || e.type === 'supplySunk' || e.type === 'crash') this.rig.kick(near * 0.75);
     if (e.type === 'break' && e.kind !== 'floe') { this.rig.kick(near * (e.kind === 'rig' ? 1.4 : 0.8)); }
+    if (e.type === 'break' && e.kind === 'pier') this.shadowsAt = frame.time + 2.5;
     if (e.type === 'break' && e.kind === 'rig') this.shadowsAt = frame.time + 5.2;
     if (own && e.type === 'respawn') this.rig.snap();
   }
@@ -198,14 +203,18 @@ export class GameRenderer {
     const b = frame.boats.find((o) => o.id === this.me)!;
     this.water.syncSea(this.world.config.sea);
     this.water.syncEvent(this.world.sea(time));
-    const { mortar } = this.world.config.combat;
-    this.water.zones(this.world.zones);
-    const fuses = this.world.pieces.filter((p) => p.state === 'fuse').map((p) => {
-      const { blast, fuse } = this.world.config.breaks[p.kind]!;
-      return { x: p.o.x, z: p.o.z, radius: blast!.radius, progress: 1 - p.left / fuse!, own: false };
+    const { guns, config: { match } } = this.world;
+    // The post for the fort guns looks like a zone. Blue is ours, red is not.
+    const side = (id: number) => (id === this.me || !this.world.boats.some((o) => o.id === id && o.team !== b.team) ? 0 : 1);
+    const post = !guns || !this.world.timed ? [] : [{ ...guns, owner: guns.owner < 0 ? -1 : side(guns.owner), hold: guns.owner >= 0 ? (guns.left / match.guns.time) * (side(guns.owner) ? -1 : 1) : guns.hold * (side(guns.by) ? -1 : 1) }];
+    this.water.zones([...this.world.zones, ...post]);
+    const fuses = this.world.pieces.filter((p) => p.state === 'fuse').flatMap((p) => {
+      const { blast, fuse } = this.world.config.breaks[p.kind]!, progress = 1 - p.left / fuse!;
+      // A half of the pier is long, so it gets two rings.
+      return (p.kind === 'pier' ? [-5.2, 5.2] : [0]).map((d) => ({ x: p.o.x + d, z: p.o.z, radius: blast?.radius ?? (p.kind === 'pier' ? 5.4 : 3.8), progress, own: false }));
     });
     this.water.marks([...fuses, ...[...frame.strikes].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))
-      .map((s) => ({ x: s.x, z: s.z, radius: mortar.radius, progress: 1 - s.left / mortar.delay, own: s.by === this.me }))]);
+      .map((s) => ({ x: s.x, z: s.z, radius: s.radius, progress: 1 - s.left / s.delay, own: s.by === this.me }))]);
     for (const [id, v] of this.boats) v.group.visible = frame.boats.some((o) => o.id === id);
     for (const o of frame.boats) this.view(o).update(o, time, dt, o.id === this.me ? !this.enemyView : this.world.lit(o, time), o.id !== this.me && this.world.dark(b, o, time));
     if (view === 'replay') this.rig.film(b, frame.boats.find((o) => o.id === this.killer), this.world, time, dt);
@@ -213,6 +222,7 @@ export class GameRenderer {
     this.rig.camera.updateMatrixWorld();
     this.arsenal.update(frame, this.me, dt, this.rig.camera);
     this.effects.update(frame, this.me, dt, this.rig.camera);
+    this.supply.update(frame);
     this.bay.update(time, dt, this.rig.camera.position);
     this.weather.update(time, dt, this.rig.camera);
     skyTime.value = time;

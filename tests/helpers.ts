@@ -11,6 +11,8 @@ export function openWater(change?: (c: GameConfig) => void) {
   config.map.spawns = [];
   config.map.crates = [];
   config.map.radius = 100000;
+  delete config.map.route;
+  delete config.map.guns;
   change?.(config);
   const world = new World(config, 1);
   const boat = world.addBoat(0, 'balanced');

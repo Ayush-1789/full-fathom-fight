@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import type { Piece } from '../core/scenery';
-import type { MapConfig, ObstacleConfig } from '../core/types';
+import { clamp, wrap } from '../core/math';
+import type { GameEvent, MapConfig, ObstacleConfig } from '../core/types';
 import type { World } from '../core/world';
-import { makeBeam, makeFort, makeFreighter, makeLighthouse, makeMast, makePier } from './buildings';
+import { makeBeam, makeFort, makeFortGun, makeFreighter, makeLighthouse, makeMast } from './buildings';
 import { addRocks, groundHeight, makeTerrain, model } from './ground';
 import { makeBerg, makeFloe, makeGlacier, makeStation } from './ice';
 import { glow } from './materials';
 import { makeBarge, makeRig, makeTanks } from './oil';
+import { makeContainer, makePierHalf } from './scrap';
 
 /** `ease` is how much it follows the waves. Something aground does not follow the tide either. */
 interface Floater { object: THREE.Object3D; x: number; z: number; y: number; ease: number; heading: number; pitch: number; roll: number }
@@ -16,6 +18,9 @@ export interface PieceView {
   object: THREE.Object3D;
   ease: number;
   y: number;
+  /** Where it floats, for things that move from one place to another. */
+  x?: number;
+  z?: number;
   update(p: Piece, dt: number, time: number): void;
 }
 
@@ -26,6 +31,9 @@ export class Bay {
   private readonly pieces = new Map<string, { view: PieceView; float: Floater }>();
   private beam: THREE.Group | null = null;
   private dish: THREE.Group | null = null;
+  private readonly guns: { turret: THREE.Group; barrel: THREE.Group; kick: number; heading: number }[] = [];
+  /** The point the fort fired at last. */
+  private shotAt: { x: number; z: number; time: number } | null = null;
   private readonly beacons = glow('#ff2a1a', 6);
   readonly ready: Promise<unknown>;
 
@@ -55,9 +63,13 @@ export class Bay {
     const f = map.islands.find((i) => i.id === 'fort')!;
     this.stand(fort, f.x - 3, 6.2, f.z);
     this.dish = dish;
+    for (const { x: gx, z: gz } of map.guns?.barrels ?? []) {
+      const gun = { ...makeFortGun(), kick: 0, heading: -Math.PI / 2 };
+      this.guns.push(gun);
+      this.stand(gun.turret, gx, 8.5, gz);
+    }
     for (const o of map.obstacles) {
       if (o.kind !== 'box') continue;
-      if (o.id === 'pier') this.group.add(makePier(o));
       if (o.id === 'ship') this.float(makeFreighter(), o.x, o.z, -0.4, 0.16, o.rot, 0, 0.02);
       if (o.id === 'wreck') {
         const wreck = makeFreighter('wreck');
@@ -92,7 +104,17 @@ export class Bay {
   }
 
   private piece(o: ObstacleConfig): void {
-    const view = o.breaks === 'floe' && o.kind === 'circle' ? makeFloe(o) : o.breaks === 'rig' && o.kind === 'box' ? makeRig(o) : makeBarge();
+    const { obstacles } = this.map;
+    if (o.kind === 'box' && o.breaks === 'pier') {
+      const view = makePierHalf(o, o.id === 'pierA');
+      this.group.add(view.object);
+      this.pieces.set(o.id, { view, float: null! });
+      return;
+    }
+    // The freighter itself is drawn with the harbour.
+    if (o.breaks === 'cargo') return;
+    const ship = obstacles.find((s) => s.breaks === 'cargo');
+    const view = o.kind === 'box' && o.breaks === 'container' && ship?.kind === 'box' ? makeContainer(o, ship, obstacles.indexOf(o)) : o.breaks === 'floe' && o.kind === 'circle' ? makeFloe(o) : o.breaks === 'rig' && o.kind === 'box' ? makeRig(o) : makeBarge();
     if (o.breaks === 'rig') { this.stand(view.object, o.x, 0, o.z); this.pieces.set(o.id, { view, float: null! }); return; }
     this.pieces.set(o.id, { view, float: this.float(view.object, o.x, o.z, view.y, view.ease, o.kind === 'box' ? o.rot : o.x, 0, 0) });
   }
@@ -122,6 +144,28 @@ export class Bay {
     return f;
   }
 
+  onEvent(e: GameEvent, time: number): void {
+    if (e.type !== 'gunFire' || !this.guns.length) return;
+    this.shotAt = { x: e.toX, z: e.toZ, time };
+    const gun = this.guns[e.barrel]!;
+    gun.kick = 1;
+    gun.heading = Math.atan2(e.toX - e.x, e.toZ - e.z);
+  }
+
+  /** The guns look where they fired last, or where their commander is heading. */
+  private aimGuns(time: number, dt: number): void {
+    const g = this.world.guns, owner = g && this.world.boats.find((b) => b.id === g.owner);
+    const at = !owner ? null : this.shotAt && time - this.shotAt.time < 2 && time >= this.shotAt.time ? this.shotAt : { x: owner.x + Math.sin(owner.heading) * 50, z: owner.z + Math.cos(owner.heading) * 50 };
+    for (const gun of this.guns) {
+      const { x, z } = gun.turret.position;
+      const want = at ? Math.atan2(at.x - x, at.z - z) : -Math.PI / 2;
+      gun.heading += clamp(wrap(want - gun.heading), -2.6 * dt, 2.6 * dt);
+      gun.kick *= Math.exp(-5 * dt);
+      gun.turret.rotation.y = gun.heading;
+      gun.barrel.position.z = -gun.kick * 1.3;
+    }
+  }
+
   update(time: number, dt: number, eye: THREE.Vector3): void {
     // The rules know this angle too: in a storm the beam shows hidden boats.
     if (this.beam) this.beam.rotation.y = this.world.beamAngle(time);
@@ -143,7 +187,8 @@ export class Bay {
       const mine = this.pieces.get(p.id);
       if (!mine) continue;
       mine.view.update(p, dt, time);
-      if (mine.float) mine.float.y = mine.view.y;
+      if (mine.float) Object.assign(mine.float, { y: mine.view.y, ease: mine.view.ease, x: mine.view.x ?? mine.float.x, z: mine.view.z ?? mine.float.z });
     }
+    this.aimGuns(time, dt);
   }
 }

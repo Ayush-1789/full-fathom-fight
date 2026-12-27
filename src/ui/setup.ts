@@ -18,7 +18,7 @@ export const MODES: Record<MatchMode, { name: string; line: string; goal: string
 };
 
 export const PLACES: Record<MapId, { name: string; line: string }> = {
-  harbour: { name: 'Harbour', line: 'Pier, fort and a stranded freighter.' },
+  harbour: { name: 'Harbour', line: 'Take the fort guns. Bring down the pier.' },
   ice: { name: 'Ice bay', line: 'Ram the floes at speed to break through.' },
   oil: { name: 'Oil field', line: 'Shoot fuel barges and rigs. Then get clear.' },
 };

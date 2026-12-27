@@ -1,6 +1,6 @@
 # Credits
 
-Every outside asset used by the game. All of the art and audio is CC0, which means it is free to use and needs no credit. We list it anyway.
+Every outside asset used by the game. All of the art and audio is CC0 or made from public domain recordings, which means it is free to use and needs no credit. We list it anyway.
 
 ## Sky, rocks and surfaces
 
@@ -37,6 +37,17 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 | `hull-hit-1.ogg`, `hull-hit-2.ogg` | `metal_slam_01.ogg`, `metal_sheet_05.ogg` | rubberduck | CC0 | https://opengameart.org/content/100-cc0-metal-and-wood-sfx |
 | `wreckage.ogg`, `crate.ogg`, `mine-drop.ogg` | `metal_falling_01.ogg`, `metal_close_01.ogg`, `metal_sheet_03.ogg` | rubberduck | CC0 | same pack |
 
+## Radio voices
+
+`public/audio/voices.ogg` was spoken by a computer with [Piper](https://github.com/OHF-Voice/piper1-gpl), then given a radio sound. No real person said these lines. The voice models come from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices), and only the finished sound is part of the game.
+
+| Voice model | Who it speaks for | Licence of the recordings behind it |
+| --- | --- | --- |
+| `en_US-kristin-medium` | Your crew | Public domain (LibriVox) |
+| `en_US-john-medium` | Viper, Reaper | Public domain (LibriVox) |
+| `en_US-norman-medium` | Kraken, Ghost, Anvil | Public domain (LibriVox) |
+| `en_US-joe-medium` | Hammer, Tempest | CC0 |
+
 ## Fonts and code libraries
 
 | Name | Used for | Licence |
@@ -47,4 +58,4 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 
 ## Made in code for this game
 
-The gunboats, torpedoes, mines, crates, item pictures, freighter, wreck, lighthouse, fort and pier, the icebergs, floes, research station and icebreaker, the oil rigs, barges, storage tanks and tanker, rain and lightning, the water and foam, the islands and hills, spray, sparks, fire and smoke, glow and colour grading, the app icon, the touch buttons, and the engine, boost, sonar, tutorial, horn, harpoon, shield, shockwave, sea roar, rain, thunder, rig alarm, streak, zone and torpedo alarm sounds.
+The gunboats, torpedoes, mines, crates, item pictures, freighter, wreck, lighthouse, fort and pier, the icebergs, floes, research station and icebreaker, the oil rigs, barges, storage tanks and tanker, rain and lightning, the water and foam, the islands and hills, spray, sparks, fire and smoke, glow and colour grading, the app icon, the touch buttons, the supply ship, containers and turning fort guns, the bass, chord and heartbeat that join the music, and the engine, boost, sonar, tutorial, horn, harpoon, shield, shockwave, sea roar, rain, thunder, rig alarm, streak, zone and torpedo alarm sounds.

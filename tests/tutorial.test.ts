@@ -50,6 +50,17 @@ describe('tutorial', () => {
     }
   });
 
+  it('lets somebody who holds still and fires sink the target', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const { input, session, tutorial } = setup(seed * 77);
+      tutorial.skip();
+      tutorial.skip();
+      input.fire = true;
+      for (let i = 0; i < 30 * 8 && !tutorial.resting; i++) tutorial.update(session.advance(STEP + 1e-9), STEP);
+      expect(tutorial.resting, `seed ${seed}`).toBe(true);
+    }
+  });
+
   it('lets every step be skipped', () => {
     const { tutorial } = setup(1);
     for (const step of TUTORIAL_STEPS) { expect(tutorial.step).toBe(step); tutorial.skip(); }

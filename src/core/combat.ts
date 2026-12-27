@@ -3,7 +3,9 @@ import { forceUp, isUnder } from './dive';
 import { hitsObstacle, hullDistance } from './collide';
 import { clamp, lerp, seededRandom, wrap } from './math';
 import type { BoatInput, BoatState, Cause, Crate, GameEvent, ItemType, Mine, Shot, Torpedo } from './types';
-import { damagePieces } from './scenery';
+import { fireGuns } from './guns';
+import { damagePieces, legAt } from './scenery';
+import { hitsSupply } from './supply';
 import type { World } from './world';
 
 const DEG = Math.PI / 180;
@@ -98,7 +100,7 @@ export function pickTarget(w: World, me: BoatState, range: number, angle: number
 
 function fire(w: World, b: BoatState, events: GameEvent[]): void {
   const c = w.config.combat.cannon;
-  b.reload = c.reload;
+  b.reload = b.rapid > 0 ? w.config.combat.rapid.reload : c.reload;
   b.safeFor = 0;
   const target = aimTarget(w, b);
   const heading = b.heading + (target ? clamp(target.turn, -c.assistTurn * DEG, c.assistTurn * DEG) : 0);
@@ -111,8 +113,9 @@ function fire(w: World, b: BoatState, events: GameEvent[]): void {
   const distance = target ? clamp(Math.hypot(target.boat.x - x, target.boat.z - z), 2, c.range) : c.range;
   const goal = w.seaHeightAt(x + sin * distance, z + cos * distance) + (target ? 0.8 : 0);
   const t = distance / c.speed;
-  w.shots.push({ id: w.nextId++, by: b.id, x, y, z, vx: sin * c.speed, vy: (goal - y) / t + 0.5 * c.gravity * t, vz: cos * c.speed, left: c.range });
+  w.shots.push({ id: w.nextId++, by: b.id, x, y, z, vx: sin * c.speed, vy: (goal - y) / t + 0.5 * c.gravity * t, vz: cos * c.speed, left: c.range, damage: b.rapid > 0 ? w.config.combat.rapid.damage : c.damage });
   events.push({ boat: b.id, x, z, type: 'fire', y, heading });
+  fireGuns(w, b, events);
 }
 
 /** Where a mortar shell fired now would land. The HUD and bots ask the same. */
@@ -126,10 +129,26 @@ export function mortarAim(w: World, b: BoatState): { x: number; z: number } {
 function dropItem(w: World, b: BoatState, events: GameEvent[]): void {
   const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
   if (b.item !== 'shield') b.safeFor = 0;
-  if (b.item === 'torpedo') {
-    const x = b.x + sin * 4.5, z = b.z + cos * 4.5;
-    w.torpedoes.push({ id: w.nextId++, by: b.id, x, z, heading: b.heading, left: w.config.combat.torpedo.range });
-    events.push({ boat: b.id, x, z, type: 'torpedoFire', heading: b.heading });
+  if (b.item === 'torpedo' || b.item === 'salvo') {
+    const { count, spread } = b.item === 'salvo' ? w.config.combat.salvo : { count: 1, spread: 0 };
+    for (let i = 0; i < count; i++) {
+      const heading = b.heading + (i - (count - 1) / 2) * spread * DEG;
+      const x = b.x + Math.sin(heading) * 4.5, z = b.z + Math.cos(heading) * 4.5;
+      w.torpedoes.push({ id: w.nextId++, by: b.id, x, z, heading, left: w.config.combat.torpedo.range });
+      events.push({ boat: b.id, x, z, type: 'torpedoFire', heading });
+    }
+  } else if (b.item === 'rapid') {
+    b.rapid = w.config.combat.rapid.time;
+    b.reload = 0;
+    events.push({ boat: b.id, x: b.x, z: b.z, type: 'rapid' });
+  } else if (b.item === 'barrage') {
+    const c = w.config.combat.barrage, p = mortarAim(w, b), random = seededRandom(w.seed ^ w.tick);
+    for (let i = 0; i < c.count; i++) {
+      // The first one is on target, the rest fall around it.
+      const a = random() * 6.283, r = i ? c.scatter * Math.sqrt(random()) : 0, delay = c.delay + i * c.every;
+      w.strikes.push({ id: w.nextId++, by: b.id, x: p.x + Math.sin(a) * r, z: p.z + Math.cos(a) * r, left: delay, delay, radius: c.radius, damage: c.damage, cause: 'rocket', fromX: b.x, fromZ: b.z });
+    }
+    events.push({ boat: b.id, x: b.x, z: b.z, type: 'barrage', toX: p.x, toZ: p.z });
   } else if (b.item === 'shield') {
     b.shield = w.config.combat.shield.time;
     events.push({ boat: b.id, x: b.x, z: b.z, type: 'shieldUp' });
@@ -140,8 +159,8 @@ function dropItem(w: World, b: BoatState, events: GameEvent[]): void {
     w.harpoons.push({ id: w.nextId++, by: b.id, x, y: b.y + 1.2, z, heading, left: c.range });
     events.push({ boat: b.id, x, z, type: 'harpoonFire', heading });
   } else if (b.item === 'mortar') {
-    const p = mortarAim(w, b);
-    w.strikes.push({ id: w.nextId++, by: b.id, ...p, left: w.config.combat.mortar.delay });
+    const p = mortarAim(w, b), { delay, radius, damage } = w.config.combat.mortar;
+    w.strikes.push({ id: w.nextId++, by: b.id, ...p, left: delay, delay, radius, damage, cause: 'mortar', fromX: b.x, fromZ: b.z });
     events.push({ boat: b.id, x: b.x, z: b.z, type: 'mortarFire', toX: p.x, toZ: p.z });
   } else if (b.item === 'shockwave') {
     const c = w.config.combat.shockwave;
@@ -170,6 +189,7 @@ export function stepWeapons(w: World, b: BoatState, input: BoatInput, dt: number
   b.reload = Math.max(0, b.reload - dt);
   b.safeFor = Math.max(0, b.safeFor - dt);
   b.shield = Math.max(0, b.shield - dt);
+  b.rapid = Math.max(0, b.rapid - dt);
   b.ramGrace = Math.max(0, b.ramGrace - dt);
   b.lastHitAge += dt;
   const pressed = input.item && !b.itemHeld;
@@ -315,12 +335,13 @@ export function stepItems(w: World, dt: number, events: GameEvent[]): void {
     s.left -= dt;
     if (s.left > 1e-6) continue;
     w.strikes = w.strikes.filter((o) => o !== s);
-    events.push({ boat: s.by, x: s.x, z: s.z, type: 'explode', kind: 'mortar' });
-    damagePieces(w, s.x, s.z, mortar.radius * 0.7, mortar.damage, s.by, events);
+    events.push({ boat: s.by, x: s.x, z: s.z, type: 'explode', kind: 'mortar', ...(s.cause === 'rocket' && { small: true }) });
+    damagePieces(w, s.x, s.z, s.radius * 0.7, s.damage, s.by, events);
     for (const b of w.boats) {
-      if (!w.foe(s.by, b) || !canBeHit(b) || Math.hypot(b.x - s.x, b.z - s.z) > mortar.radius) continue;
-      shove(b, s.x, s.z, mortar.shove, mortar.lift, w.config.boats[b.type].mass, events);
-      hurt(w, b, mortar.damage, s.by, 'mortar', events);
+      if (!w.foe(s.by, b) || !canBeHit(b) || Math.hypot(b.x - s.x, b.z - s.z) > s.radius) continue;
+      const force = s.damage / mortar.damage;
+      shove(b, s.x, s.z, mortar.shove * force, mortar.lift * force, w.config.boats[b.type].mass, events);
+      hurt(w, b, s.damage, s.by, s.cause, events);
     }
   }
 }
@@ -351,15 +372,15 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
       for (const b of w.boats) {
         if (!canBeHit(b) || !w.foe(s.by, b) || s.y < b.y - 0.9 || s.y > b.y + 2.4) continue;
         if (hullDistance(b, s.x, s.z, h) > h.hullRadius + cannon.hitRadius) continue;
-        hurt(w, b, cannon.damage, s.by, 'cannon', events);
+        hurt(w, b, s.damage, s.by, 'cannon', events);
         return false;
       }
       const sea = w.seaHeightAt(s.x, s.z);
       const mine = s.y < sea + 2.2 && w.mines.find((m) => Math.hypot(m.x - s.x, m.z - s.z) < mines.shotRadius);
       if (mine) { explodeMine(w, mine, events); return false; }
-      if (w.groundAt(s.x, s.z) > s.y || hitsObstacle(map, s.x, s.z, 0, 'shots')) {
+      if (w.groundAt(s.x, s.z) > s.y || hitsObstacle(map, s.x, s.z, 0, 'shots') || (s.y < 4 && legAt(w, s.x, s.z))) {
         events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotBlocked', y: s.y });
-        damagePieces(w, s.x, s.z, 0, cannon.damage, s.by, events);
+        damagePieces(w, s.x, s.z, 0, s.damage, s.by, events);
         return false;
       }
       // Shells skim through small crests, so waves give cover but do not eat every shot.
@@ -385,7 +406,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
         hurt(w, hit, torpedo.damage, t.by, 'torpedo', events);
         return false;
       }
-      if (t.left <= 0 || w.depthAt(t.x, t.z) < torpedo.minDepth || hitsObstacle(map, t.x, t.z, 0, 'divers')) {
+      if (t.left <= 0 || w.depthAt(t.x, t.z) < torpedo.minDepth || hitsObstacle(map, t.x, t.z, 0, 'divers') || legAt(w, t.x, t.z) || hitsSupply(w, t.x, t.z)) {
         events.push({ boat: t.by, x: t.x, z: t.z, type: 'explode', kind: 'torpedo' });
         damagePieces(w, t.x, t.z, 3, torpedo.damage, t.by, events);
         return false;
@@ -407,6 +428,8 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
 }
 
 export function stepCrates(w: World, dt: number, events: GameEvent[]): void {
+  // Crates of the supply ship go once, or sink.
+  w.crates = w.crates.filter((c) => c.left === undefined || (c.returnsIn <= 0 && (c.left -= dt) > 0));
   for (const c of w.crates) {
     if (c.returnsIn <= 0) continue;
     c.returnsIn -= dt;
