@@ -20,6 +20,8 @@ npm run dev      # opens the game in your browser
 | `npm run build` | Makes the release version in `dist/` |
 | `npm run preview` | Opens the release version |
 
+The public site is the content of `dist/` on the `gh-pages` branch. To update it, run `npm test` and `npm run build`, then push the new `dist/` to that branch.
+
 ## Controls
 
 | Key | Action |
