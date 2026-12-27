@@ -25,6 +25,14 @@ const QUALITY = [
   { name: 'low', ratio: 0.55, grid: 'low', particles: 0.4, rich: false },
 ] as const;
 
+/** Phones have small, sharp screens and less power for detail. */
+const PHONE_QUALITY = [
+  { name: 'phone high', ratio: 1.6, grid: 'low', particles: 0.6, rich: true },
+  { name: 'phone medium', ratio: 1.25, grid: 'low', particles: 0.5, rich: true },
+  { name: 'phone medium, smaller', ratio: 1, grid: 'low', particles: 0.45, rich: false },
+  { name: 'phone low', ratio: 0.75, grid: 'low', particles: 0.35, rich: false },
+] as const;
+
 /** Draws the core's state. It reads from the world and never changes it. */
 export class GameRenderer {
   readonly rig = new CameraRig();
@@ -34,7 +42,8 @@ export class GameRenderer {
   frameMs = 16;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly foam = new FoamField(FIELD_HALF, 2048);
+  private readonly foam: FoamField;
+  private readonly levels: typeof QUALITY | typeof PHONE_QUALITY;
   private readonly water: Water;
   private readonly harbour: Harbour;
   private readonly finish: Finish;
@@ -46,7 +55,9 @@ export class GameRenderer {
   /** Shadows of fixed things are drawn once, and again when textures have arrived. */
   private shadowsDue = 0;
 
-  constructor(container: HTMLElement, private readonly world: World, private readonly me = 0) {
+  constructor(container: HTMLElement, private readonly world: World, private readonly me = 0, phone = false) {
+    this.levels = phone ? PHONE_QUALITY : QUALITY;
+    this.foam = new FoamField(FIELD_HALF, phone ? 1024 : 2048);
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
@@ -56,7 +67,7 @@ export class GameRenderer {
     const sun = new THREE.DirectionalLight('#ffb679', 4.2);
     sun.position.copy(SUN_LIGHT).multiplyScalar(300);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.25;
     Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 90, bottom: -90, near: 60, far: 560 });
@@ -81,11 +92,11 @@ export class GameRenderer {
   }
 
   get qualityName(): string {
-    return QUALITY[this.quality]!.name;
+    return this.levels[this.quality]!.name;
   }
 
   private applyQuality(): void {
-    const q = QUALITY[this.quality]!;
+    const q = this.levels[this.quality]!;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
     this.renderer.setSize(innerWidth, innerHeight);
     this.finish.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, q.ratio), q.rich);
@@ -99,7 +110,7 @@ export class GameRenderer {
   private watchSpeed(dt: number): void {
     this.frameMs += (dt * 1000 - this.frameMs) * 0.05;
     this.slowFor = this.frameMs > 18.5 ? this.slowFor + dt : 0;
-    if (this.slowFor > 2.5 && this.quality < QUALITY.length - 1) {
+    if (this.slowFor > 2.5 && this.quality < this.levels.length - 1) {
       this.quality++;
       this.slowFor = 0;
       this.frameMs = 16;
@@ -162,7 +173,7 @@ export class GameRenderer {
     this.rig.camera.updateMatrixWorld();
     this.arsenal.update(frame, this.me, dt, this.rig.camera);
     this.effects.update(frame, this.me, dt, this.rig.camera);
-    this.harbour.update(time);
+    this.harbour.update(time, this.rig.camera.position);
     focus.value.set(b.x, b.y + 0.5, b.z);
     if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }
     this.foam.update(this.renderer, dt);

@@ -50,6 +50,9 @@ export class Hud {
   private readonly sunk = get('sunk');
   private readonly sunkBy = get('sunk-by');
   private readonly sunkIn = get('sunk-in');
+  private readonly guideBox = get('guide');
+  private readonly guideArrow = this.guideBox.querySelector('i')!;
+  private readonly guideText = this.guideBox.querySelector('span')!;
   private readonly labelBox = get('labels');
   private readonly arrowBox = get('arrows');
   private readonly labels = new Map<number, Label>();
@@ -116,6 +119,23 @@ export class Hud {
     else row.append(name(boat), ` sank (${CAUSES[cause]})`);
     while (this.feed.children.length > 4) this.feed.firstElementChild!.remove();
     setTimeout(() => row.remove(), 6000);
+  }
+
+  /** Points at a place: a marker over it when it is in view, or an arrow around the boat when not. */
+  guide(frame: Frame, to: { x: number; z: number } | null): void {
+    const b = frame.boats.find((o) => o.id === this.me);
+    this.guideBox.classList.toggle('on', !!to && !!b && !b.sunk);
+    if (!to || !b) return;
+    const p = this.renderer.project(to.x, this.world.seaHeightAt(to.x, to.z) + 5.2, to.z);
+    const inView = p && p.x > 40 && p.x < innerWidth - 40 && p.y > 0 && p.y < innerHeight - 40;
+    this.guideBox.classList.toggle('far', !inView);
+    this.guideText.textContent = `${Math.round(Math.hypot(to.x - b.x, to.z - b.z))} m`;
+    // Raised, so it does not cover the name and health of the boat it points at.
+    if (inView) { this.guideBox.style.transform = `translate(${p.x}px, ${Math.max(p.y - 32, 52)}px)`; this.guideArrow.style.transform = ''; return; }
+    const c = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: innerWidth / 2, y: innerHeight / 2 };
+    const a = this.bearing(b, to.x, to.z), r = Math.min(innerWidth, innerHeight) * 0.27;
+    this.guideBox.style.transform = `translate(${c.x + Math.sin(a) * r}px, ${c.y - Math.cos(a) * r}px)`;
+    this.guideArrow.style.transform = `rotate(${a + Math.PI}rad)`;
   }
 
   /** Screen angle of a point in the bay, clockwise from straight ahead. */

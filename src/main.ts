@@ -4,28 +4,45 @@ import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow-condensed/latin-700-italic.css';
 import './ui/style.css';
 import { Sound } from './audio/sound';
-import { KeyboardController } from './controllers/keyboard';
+import { Bindings, type Action } from './controllers/bindings';
+import { Keyboard } from './controllers/keyboard';
+import { Player } from './controllers/player';
+import { Touch } from './controllers/touch';
 import { World } from './core/world';
 import { loadBotSettings, loadGameConfig } from './data';
 import { GameRenderer } from './render/gameRenderer';
 import { LocalSession } from './session/localSession';
 import { Skirmish } from './session/skirmish';
+import { Tutorial } from './session/tutorial';
+import { Coach } from './ui/coach';
+import { ControlsScreen } from './ui/controlsScreen';
 import { Hud } from './ui/hud';
 import { TuningPanel } from './ui/tuningPanel';
 
 const PLAYER = 0;
 const el = (id: string) => document.getElementById(id)!;
 
+function localStorageOrNull(): Storage | null {
+  try { return localStorage; } catch { return null; }
+}
+
 const config = loadGameConfig();
 const world = new World(config, Math.floor(Math.random() * 1e9));
-const keyboard = new KeyboardController(PLAYER);
-const session = new LocalSession(world, [keyboard], PLAYER);
-const skirmish = new Skirmish(world, session, keyboard, loadBotSettings());
+const bindings = new Bindings(localStorageOrNull());
+const keyboard = new Keyboard(bindings);
+const touch = new Touch();
+const player = new Player(PLAYER, keyboard, touch);
+const session = new LocalSession(world, [player], PLAYER);
+const skirmish = new Skirmish(world, session, player, loadBotSettings());
+/** Set while the tutorial runs in place of a fight. */
+let tutorial: Tutorial | null = null;
 // Bots fight behind the title until the player joins.
 skirmish.restart(true);
-const renderer = new GameRenderer(el('game'), world, PLAYER);
+const renderer = new GameRenderer(el('game'), world, PLAYER, touch.on && Math.min(screen.width, screen.height) < 600);
 const hud = new Hud(world, renderer, PLAYER);
 const sound = new Sound();
+const controls = new ControlsScreen(bindings, touch);
+const coach = new Coach(bindings, config, () => touch.on);
 // Only for testing. The public site has no tuning panel.
 if (!import.meta.env.DEV) el('tuning-hint').remove();
 const panel = !import.meta.env.DEV ? null : new TuningPanel(config, renderer, session, skirmish.settings, () => skirmish.fill(), PLAYER, (text) => hud.say(text));
@@ -35,28 +52,75 @@ type Mode = 'loading' | 'title' | 'playing' | 'paused';
 let mode: Mode = 'loading';
 
 function setMode(next: Mode): void {
-  if (mode === 'title' && next === 'playing') {
-    panel?.show(true);
-    newFight();
-    void sound.start();
-  }
   mode = next;
   document.body.dataset.mode = mode;
   setShake();
-  keyboard.enabled = mode === 'playing';
-  keyboard.release();
-  sound.setPaused(mode === 'paused');
+  player.enabled = mode === 'playing';
+  panel?.show(mode === 'playing' || mode === 'paused');
+  sound.setPaused(mode !== 'playing');
 }
 
-function newFight(): void {
-  skirmish.restart();
+/** Phones play better without the browser bars. Not every phone allows it. */
+async function goFullScreen(): Promise<void> {
+  if (!touch.on) return;
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await (screen.orientation as ScreenOrientation & { lock(way: string): Promise<void> }).lock('landscape');
+  } catch { /* Playing in the page works as well. */ }
+}
+
+/** Starts a fight or the tutorial. Call it from a click or key press, so sound may start. */
+function begin(kind: 'fight' | 'tutorial'): void {
+  tutorial = kind === 'tutorial' ? new Tutorial(world, session, player) : null;
+  if (tutorial) tutorial.start(); else skirmish.restart();
   renderer.reset();
   hud.reset();
+  void sound.start();
+  void goFullScreen();
+  setMode('playing');
 }
 
-el('play').addEventListener('click', () => setMode('playing'));
-el('resume').addEventListener('click', () => setMode('playing'));
-el('restart').addEventListener('click', () => { newFight(); setMode('playing'); });
+function toMenu(): void {
+  tutorial = null;
+  skirmish.restart(true);
+  renderer.reset();
+  hud.reset();
+  setMode('title');
+}
+
+const press = (id: string, act: () => void) => el(id).addEventListener('click', act);
+press('play', () => begin('fight'));
+press('learn', () => begin('tutorial'));
+press('title-controls', () => controls.show());
+press('resume', () => { void goFullScreen(); setMode('playing'); });
+press('restart', () => begin('fight'));
+press('pause-learn', () => begin('tutorial'));
+press('pause-controls', () => controls.show());
+press('menu', toMenu);
+press('coach-skip', () => tutorial?.skip());
+press('coach-fight', () => begin('fight'));
+press('coach-menu', toMenu);
+press('touch-pause', () => setMode('paused'));
+press('rotate', () => void goFullScreen());
+
+/** Shows the chosen keys wherever a key is named. */
+function showKeys(): void {
+  const cap = (text: string) => { const k = document.createElement('kbd'); k.textContent = text; return k; };
+  for (const e of document.querySelectorAll<HTMLElement>('[data-keys]')) {
+    const actions = e.dataset.keys!.split(' ') as Action[];
+    for (const old of e.querySelectorAll('kbd')) old.remove();
+    // One key each for driving, and both choices for everything else.
+    e.prepend(...actions.flatMap((a) => (actions.length > 1 ? bindings.names(a).slice(0, 1) : bindings.names(a))).map(cap));
+  }
+  el('item-key').textContent = bindings.names('item')[0] ?? '';
+  el('dive-key').textContent = bindings.names('dive')[0] ?? '';
+  coach.refresh();
+}
+bindings.onChange = showKeys;
+showKeys();
+void bindings.readLayout();
+keyboard.onUse = () => touch.use(false);
+touch.onSwitch = () => { coach.refresh(); if (controls.open) controls.close(); };
 
 const slider = (id: string, key: 'music' | 'effects') => {
   const input = el(id) as HTMLInputElement;
@@ -72,20 +136,28 @@ calm.addEventListener('change', setShake);
 
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (mode === 'title' && (e.code === 'Enter' || e.code === 'Space')) { e.preventDefault(); setMode('playing'); return; }
-  if (e.code === 'Escape' || e.code === 'KeyP') {
+  const action = bindings.actionOf(e.code);
+  if (mode === 'title') {
+    // A button chosen with Tab gets the key instead.
+    if ((e.code === 'Enter' || e.code === 'Space') && !(document.activeElement instanceof HTMLButtonElement)) { e.preventDefault(); begin('fight'); }
+    return;
+  }
+  if (e.code === 'Escape' || action === 'pause') {
     if (mode === 'playing') setMode('paused');
     else if (mode === 'paused') setMode('playing');
   }
   if (mode !== 'playing') return;
-  if (e.code === 'KeyT') panel?.toggle();
-  if (e.code === 'KeyR') newFight();
-  if (e.code === 'KeyM') {
+  if (e.code === 'KeyT' && !action) panel?.toggle();
+  if (e.code === 'Enter' && !action) tutorial?.skip();
+  if (action === 'newFight') begin(tutorial ? 'tutorial' : 'fight');
+  if (action === 'mute') {
     sound.settings.muted = !sound.settings.muted;
     sound.applySettings();
     hud.say(sound.settings.muted ? 'Sound off' : 'Sound on');
   }
 });
+// Holding a phone upright pauses, because the turn-your-phone notice covers the game.
+matchMedia('(orientation: portrait)').addEventListener('change', (e) => { if (e.matches && touch.on && mode === 'playing') setMode('paused'); });
 // A clicked panel button would keep focus, and Space would press it again while drifting.
 document.addEventListener('click', () => {
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
@@ -110,6 +182,8 @@ function frame(now: number): void {
     hud.onEvent(e, view);
     panel?.onEvent(e);
   }
+  if (mode === 'playing' && tutorial?.update(events, dt)) sound.stepDone();
+  coach.update(mode === 'title' ? null : tutorial);
   const cooling = boat.diveCooldown > 0;
   if (wasCooling && !cooling) sound.diveReady();
   wasCooling = cooling;
@@ -117,7 +191,8 @@ function frame(now: number): void {
   renderer.render(view, dt, mode === 'title');
   // After the camera has moved, so names and arrows stay on their boats.
   const torpedo = mode === 'playing' ? hud.update(view, dt) : null;
-  sound.update(boat, keyboard.throttle, dt, torpedo);
+  hud.guide(view, tutorial?.guide() ?? null);
+  sound.update(boat, player.throttle, dt, torpedo);
 }
 
 void renderer.load().finally(() => {
@@ -126,4 +201,4 @@ void renderer.load().finally(() => {
 });
 
 // Lets tests and the browser console look at the running game.
-if (import.meta.env.DEV) Object.assign(window, { game: { world, session, skirmish, renderer, config } });
+if (import.meta.env.DEV) Object.assign(window, { game: { world, session, skirmish, renderer, config, bindings, touch, player, get tutorial() { return tutorial; } } });

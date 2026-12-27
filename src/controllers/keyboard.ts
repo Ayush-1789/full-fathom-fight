@@ -1,33 +1,21 @@
-import type { BoatInput } from '../core/types';
-import type { Controller } from '../session/localSession';
+import { IDLE_INPUT, type BoatInput } from '../core/types';
+import type { Action, Bindings } from './bindings';
 
-const KEYS = {
-  left: ['KeyA', 'ArrowLeft'],
-  right: ['KeyD', 'ArrowRight'],
-  ahead: ['KeyW', 'ArrowUp'],
-  back: ['KeyS', 'ArrowDown'],
-  drift: ['Space'],
-  dive: ['KeyK', 'KeyX'],
-  fire: ['KeyJ', 'KeyZ', 'Mouse0'],
-  item: ['KeyL', 'KeyC', 'Mouse2'],
-};
-
-/** Turns held keys into boat inputs. */
-export class KeyboardController implements Controller {
+/** Turns held keys and mouse buttons into boat inputs. */
+export class Keyboard {
   enabled = false;
-  /** The last throttle sent, for the engine sound. */
-  throttle = 0;
+  /** Called on any key press, so the screen can leave touch mode. */
+  onUse: () => void = () => {};
   private readonly held = new Set<string>();
   /** Keys tapped since the last step, so a very quick tap is never lost. */
   private readonly tapped = new Set<string>();
 
-  constructor(readonly boatId: number) {
+  constructor(private readonly bindings: Bindings) {
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const known = Object.values(KEYS).some((k) => k.includes(e.code));
       const typing = e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox';
-      if (!known || typing) return;
-      if (this.enabled) e.preventDefault();
+      if (typing || !bindings.actionOf(e.code)) return;
+      if (this.enabled) { e.preventDefault(); this.onUse(); }
       if (!e.repeat) this.tapped.add(e.code);
       this.held.add(e.code);
     });
@@ -35,8 +23,10 @@ export class KeyboardController implements Controller {
     // The mouse only counts on the water itself, not on panels and buttons.
     addEventListener('mousedown', (e) => {
       if (!this.enabled || !(e.target instanceof HTMLCanvasElement)) return;
-      this.tapped.add(`Mouse${e.button}`);
-      this.held.add(`Mouse${e.button}`);
+      const code = `Mouse${e.button}`;
+      if (bindings.actionOf(code) && e.button > 0) e.preventDefault();
+      this.tapped.add(code);
+      this.held.add(code);
     });
     addEventListener('mouseup', (e) => this.held.delete(`Mouse${e.button}`));
     addEventListener('contextmenu', (e) => { if (e.target instanceof HTMLCanvasElement) e.preventDefault(); });
@@ -49,17 +39,14 @@ export class KeyboardController implements Controller {
   }
 
   read(): BoatInput {
-    const on = (codes: string[]) => (this.enabled && codes.some((c) => this.held.has(c) || this.tapped.has(c)) ? 1 : 0);
+    if (!this.enabled) return { ...IDLE_INPUT };
+    const on = (a: Action) => this.bindings.keys[a].some((c) => c !== '' && (this.held.has(c) || this.tapped.has(c)));
     const input: BoatInput = {
-      steer: on(KEYS.right) - on(KEYS.left),
-      throttle: on(KEYS.ahead) - on(KEYS.back),
-      drift: on(KEYS.drift) === 1,
-      dive: on(KEYS.dive) === 1,
-      fire: on(KEYS.fire) === 1,
-      item: on(KEYS.item) === 1,
+      steer: Number(on('right')) - Number(on('left')),
+      throttle: Number(on('ahead')) - Number(on('back')),
+      drift: on('drift'), dive: on('dive'), fire: on('fire'), item: on('item'),
     };
     this.tapped.clear();
-    this.throttle = input.throttle;
     return input;
   }
 }

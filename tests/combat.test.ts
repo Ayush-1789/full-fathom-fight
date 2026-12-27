@@ -25,12 +25,12 @@ function duel(gap = 25, facing = 0) {
 const under = (b: BoatState) => Object.assign(b, { divePhase: 'under', submerge: 1, diveHeld: true, diveArmed: false });
 
 describe('cannon', () => {
-  it('does 15 damage, fires every 0.8 s and sinks a balanced boat in 7 hits', () => {
+  it('does 15 damage, fires every 0.65 s and sinks a balanced boat in 7 hits', () => {
     const d = duel();
     d.run(5.5, { fire: true });
     const hits = d.find('hit');
     expect(hits[0]!.amount).toBe(15);
-    expect(d.find('fire')[1]!.at - d.find('fire')[0]!.at).toBeCloseTo(0.8, 1);
+    expect(d.find('fire')[1]!.at - d.find('fire')[0]!.at).toBeCloseTo(0.65, 1);
     expect(d.find('sink')).toHaveLength(1);
     expect(hits).toHaveLength(7);
     expect(d.me.sinks).toBe(1);

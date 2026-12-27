@@ -77,7 +77,7 @@ export class CameraRig {
       this.camera.rotateZ(Math.sin(time * 67) * s * 0.03);
     }
     // On the title screen the boat sits to the right of the menu.
-    const shift = orbiting && innerWidth > 900 ? -0.17 : 0;
+    const shift = orbiting && innerWidth > 640 && innerWidth > innerHeight * 1.35 ? -0.17 : 0;
     if (Math.abs(this.camera.fov - this.fov) > 0.01 || shift !== this.shift) {
       this.shift = shift;
       this.camera.fov = this.fov;

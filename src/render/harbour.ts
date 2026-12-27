@@ -466,11 +466,13 @@ export class Harbour {
     this.floaters.push({ object, x, z, y, ease, heading, pitch, roll });
   }
 
-  update(time: number): void {
+  update(time: number, eye: THREE.Vector3): void {
     if (this.beam) this.beam.rotation.y = time * 0.55;
     if (this.dish) this.dish.rotation.y = time * 1.4;
     this.beacons.emissiveIntensity = Math.sin(time * 2.6) > 0.55 ? 14 : 0.6;
     for (const f of this.floaters) {
+      // A buoy right in front of the camera would hide the boat.
+      if (Math.hypot(f.x, f.z) > this.world.config.map.radius) f.object.visible = Math.hypot(f.x - eye.x, f.z - eye.z) > 13;
       const h = this.world.seaHeightAt(f.x, f.z, time);
       const e = 1.5;
       const sx = (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;

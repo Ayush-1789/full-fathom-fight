@@ -243,6 +243,12 @@ export class Sound {
     [1, 0.35, 0.13].forEach((v, i) => this.tone(1180, 1165, 1.1, volume * v, 'sine', i * 0.34));
   }
 
+  /** A tutorial step is done. */
+  stepDone(): void {
+    this.tone(440, 440, 0.16, 0.16, 'triangle');
+    this.tone(660, 660, 0.3, 0.16, 'triangle', 0.11);
+  }
+
   /** Call when the dive cooldown ends. */
   diveReady(): void {
     this.sonar(0.16);
