@@ -2,15 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Full Fathom Fight</title>
     <meta name="description" content="An 8-boat naval brawl in the browser. Fire, ram, dive, and surface under your enemies." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚓</text></svg>" />
-    <script type="module" crossorigin src="./assets/index-BpGQ0SR3.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CpwOC1Fv.css">
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <meta name="theme-color" content="#0a0f14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script type="module" crossorigin src="./assets/index-RO9fTd3C.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BsBy81ub.css">
   </head>
   <body data-mode="loading">
     <div id="game"></div>
+
+    <div id="touch">
+      <div id="stick-zone"></div>
+      <div id="stick"><i id="stick-knob"></i></div>
+    </div>
 
     <div id="hud">
       <div id="labels"></div>
@@ -30,7 +41,7 @@
       <div id="item">
         <div class="slot"><svg viewBox="0 0 24 24"><path id="item-icon" d="" /></svg></div>
         <div id="item-label">No item</div>
-        <kbd>L</kbd>
+        <kbd id="item-key"></kbd>
       </div>
       <div id="dive" data-mode="ready">
         <div class="gauge">
@@ -39,7 +50,18 @@
           <span id="dive-number"></span>
         </div>
         <div id="dive-label">Dive ready</div>
-        <kbd>K</kbd>
+        <kbd id="dive-key"></kbd>
+      </div>
+      <div id="touch-fire" class="touch-button"><svg viewBox="0 0 24 24"><path d="M12 2v5M12 17v5M2 12h5M17 12h5M12 11.5v1" /><circle cx="12" cy="12" r="6.5" /></svg></div>
+      <div id="touch-drift" class="touch-button"><svg viewBox="0 0 24 24"><path d="M4 20c8 0 13-5 13-14M17 6l-4 4M17 6l4 4M9 21c1 0 2-.3 3-.7M4 15c3-.5 5.5-2 7-4" /></svg></div>
+      <button id="touch-pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
+      <div id="guide"><i></i><span></span></div>
+      <div id="coach">
+        <div id="coach-step"></div>
+        <div id="coach-title"></div>
+        <p id="coach-text"></p>
+        <div class="bar"><i id="coach-bar"></i></div>
+        <div class="buttons"><button id="coach-skip" class="quiet">Skip step</button><button id="coach-fight">Fight</button><button id="coach-menu" class="quiet">Main menu</button></div>
       </div>
       <div id="toast" role="status"></div>
       <div id="sunk"><div id="sunk-by"></div><div id="sunk-in"></div></div>
@@ -49,25 +71,49 @@
       <h1>Full Fathom Fight</h1>
       <p class="tag">Eight boats, one bay</p>
       <dl class="keys">
-        <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Drive, or use the arrow keys</dd>
-        <dt><kbd>J</kbd><kbd>Z</kbd></dt><dd>Hold to fire the bow cannon, or left mouse button</dd>
-        <dt><kbd>L</kbd><kbd>C</kbd></dt><dd>Use a torpedo or mines from a crate, or right mouse button</dd>
-        <dt><kbd>Space</kbd></dt><dd>Hold in a turn to drift, release to boost</dd>
-        <dt><kbd>K</kbd><kbd>X</kbd></dt><dd>Hold to dive under fire, release to surface under someone</dd>
+        <dt data-keys="ahead left back right"></dt><dd>Drive</dd>
+        <dt data-keys="fire"></dt><dd>Hold to fire the bow cannon</dd>
+        <dt data-keys="item"></dt><dd>Use a torpedo or mines from a crate</dd>
+        <dt data-keys="drift"></dt><dd>Hold in a turn to drift, release to boost</dd>
+        <dt data-keys="dive"></dt><dd>Hold to dive under fire, release to surface under someone</dd>
       </dl>
-      <button id="play">Fight</button>
-      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span><kbd>R</kbd> New fight</span><span><kbd>M</kbd> Mute</span><span><kbd>Esc</kbd> Pause</span></p>
+      <div class="buttons">
+        <button id="play">Fight</button>
+        <button id="learn" class="quiet">Tutorial</button>
+        <button id="title-controls" class="quiet">Controls</button>
+      </div>
+      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span data-keys="newFight">New fight</span><span data-keys="mute">Mute</span><span><kbd>Esc</kbd>Pause</span></p>
     </section>
 
-    <section id="pause" class="screen">
+    <section id="controls" class="screen panel">
+      <h2>Controls</h2>
+      <p id="controls-note" role="status"></p>
+      <div id="controls-list"></div>
+      <div class="buttons"><button id="controls-done">Done</button><button id="controls-reset" class="quiet">Standard keys</button></div>
+    </section>
+
+    <section id="layout" class="screen panel">
+      <p>Drag the buttons where you want them.</p>
+      <label>Size <input type="range" id="layout-size" min="0.75" max="1.35" step="0.05" /></label>
+      <label>Left-handed <input type="checkbox" id="layout-mirror" /></label>
+      <div class="buttons"><button id="layout-done">Done</button><button id="layout-reset" class="quiet">Reset</button></div>
+    </section>
+
+    <section id="pause" class="screen panel">
       <h2>Paused</h2>
       <label>Music <input type="range" id="music-volume" min="0" max="1" step="0.05" /></label>
       <label>Sound effects <input type="range" id="effects-volume" min="0" max="1" step="0.05" /></label>
       <label>Less camera shake <input type="checkbox" id="calm-camera" /></label>
       <button id="resume">Keep going</button>
-      <button id="restart" class="quiet">New fight</button>
+      <div class="pair">
+        <button id="pause-controls" class="quiet">Controls</button>
+        <button id="restart" class="quiet">New fight</button>
+        <button id="pause-learn" class="quiet">Tutorial</button>
+        <button id="menu" class="quiet">Main menu</button>
+      </div>
     </section>
 
+    <div id="rotate"><svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="2" /><path d="M9 3.5h6l-2-2M15 20.5H9l2 2" /></svg><p>Turn your phone sideways</p><small>Or tap to go full screen</small></div>
     <div id="loading">Loading</div>
   </body>
 </html>
