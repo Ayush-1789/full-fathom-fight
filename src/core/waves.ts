@@ -18,6 +18,8 @@ export function waveHeight(
   x: number,
   z: number,
   time: number,
+  /** Extra height from a sea event, which the shallows flatten as well. */
+  extra = 0,
 ): number {
   let h = 0;
   for (let i = 0; i < sea.waves.length; i++) {
@@ -28,5 +30,5 @@ export function waveHeight(
     h += w.height * (2 * Math.pow((Math.sin(p) + 1) / 2, sea.crestSharpness) - 1);
   }
   const shoal = sea.shoalMin + (1 - sea.shoalMin) * smoothstep(0, sea.shoalDepth, depth);
-  return h * shoal * sea.amplitude;
+  return (h * sea.amplitude + extra) * shoal;
 }

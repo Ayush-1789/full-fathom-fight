@@ -6,10 +6,10 @@ export const ACTIONS: readonly { id: Action; name: string }[] = [
   { id: 'left', name: 'Steer left' },
   { id: 'right', name: 'Steer right' },
   { id: 'fire', name: 'Fire cannon' },
-  { id: 'item', name: 'Use torpedo or mines' },
+  { id: 'item', name: 'Use crate weapon' },
   { id: 'drift', name: 'Drift' },
   { id: 'dive', name: 'Dive' },
-  { id: 'newFight', name: 'New fight' },
+  { id: 'newFight', name: 'New match' },
   { id: 'mute', name: 'Mute' },
   { id: 'pause', name: 'Pause' },
 ];

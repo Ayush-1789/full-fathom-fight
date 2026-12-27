@@ -4,6 +4,9 @@ import { isUnder } from '../core/dive';
 import type { BoatState } from '../core/types';
 import type { World } from '../core/world';
 
+/** Chasing the boat, or circling it behind the menu and after a match. */
+export type View = 'play' | 'menu' | 'over';
+
 /** Follows behind and above the boat, and widens with speed. */
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.8, 4000);
@@ -30,7 +33,8 @@ export class CameraRig {
     this.ready = false;
   }
 
-  update(b: BoatState, world: World, time: number, dt: number, orbiting: boolean): void {
+  update(b: BoatState, world: World, time: number, dt: number, view: View): void {
+    const orbiting = view !== 'play';
     const damp = (rate: number) => 1 - Math.exp(-rate * dt);
     if (!this.ready) {
       this.heading = b.heading;
@@ -48,7 +52,8 @@ export class CameraRig {
     }
     const off = Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading));
     this.heading += off * damp(4.5);
-    if (orbiting) this.heading = 3.75 + Math.sin(time * 0.07) * 0.5;
+    if (view === 'menu') this.heading = 3.75 + Math.sin(time * 0.07) * 0.5;
+    if (view === 'over') this.heading += dt * 0.12;
 
     this.height += (b.y - this.height) * damp(b.airborne ? 5 : 3);
     const under = isUnder(b);
@@ -61,7 +66,7 @@ export class CameraRig {
     const sin = Math.sin(this.heading), cos = Math.cos(this.heading);
     const x = b.x - sin * this.distance, z = b.z - cos * this.distance;
     const up = orbiting ? 2.5 : b.sunk ? 8 : under ? 7.4 : 5.3;
-    const ground = Math.max(world.seaHeightAt(x, z, time), -world.depthAt(x, z)) + 2.2;
+    const ground = Math.max(world.seaHeightAt(x, z, time), world.groundAt(x, z)) + 2.2;
     this.camera.position.set(x, Math.max(this.height + up, ground), z);
     this.camera.lookAt(b.x + sin * (orbiting ? 0 : 7), this.height + (orbiting ? 1.5 : 1.7), b.z + cos * (orbiting ? 0 : 7));
 
@@ -77,7 +82,7 @@ export class CameraRig {
       this.camera.rotateZ(Math.sin(time * 67) * s * 0.03);
     }
     // On the title screen the boat sits to the right of the menu.
-    const shift = orbiting && innerWidth > 640 && innerWidth > innerHeight * 1.35 ? -0.17 : 0;
+    const shift = view === 'menu' && innerWidth > 640 && innerWidth > innerHeight * 1.35 ? -0.17 : 0;
     if (Math.abs(this.camera.fov - this.fov) > 0.01 || shift !== this.shift) {
       this.shift = shift;
       this.camera.fov = this.fov;

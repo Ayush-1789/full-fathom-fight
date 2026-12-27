@@ -5,6 +5,14 @@ const EPS = 1e-6;
 /** True while cannon shots, mortars and rams pass over the boat. */
 export const isUnder = (b: BoatState) => b.divePhase === 'under' || b.divePhase === 'surfacing';
 
+/** A shockwave brings a diver up at once. */
+export function forceUp(b: BoatState, dive: DiveConfig, events: GameEvent[]): void {
+  if (b.divePhase !== 'under') return;
+  b.divePhase = 'surfacing';
+  b.phaseTime = dive.foamWarningTime * 0.6;
+  events.push({ boat: b.id, x: b.x, z: b.z, type: 'foamWarning', reason: 'shockwave' });
+}
+
 /** True while enemies can see the diver's bubbles. */
 export const showsBubbles = (b: BoatState, dive: DiveConfig) =>
   b.divePhase === 'under' && b.underTime < dive.bubbleTime;

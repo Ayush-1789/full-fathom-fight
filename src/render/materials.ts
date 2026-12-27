@@ -28,10 +28,13 @@ vec3 weather(vec3 c, vec3 p, float k){
   return c;
 }`;
 
+/** Level of the water, shared by everything that looks wet or drowned. */
+export const tide = { value: 0 };
+
 /** Hides things under water by how much water you look through. Needs a world position. */
 export const underwater = (position: string) => `#include <fog_fragment>
   // Starts below the wave troughs, so nothing above the water gets fogged.
-  float sunk = -1.3 - ${position}.y;
+  float sunk = uTide - 1.3 - ${position}.y;
   if (sunk > 0.) {
     float seen = length(${position} - cameraPosition) * sunk / max(cameraPosition.y - ${position}.y, .1);
     gl_FragColor.rgb = mix(vec3(.010, .058, .068), gl_FragColor.rgb, exp(-seen * .16));
@@ -47,6 +50,7 @@ export const focus = { value: new THREE.Vector3() };
 export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4, grime = 0): T {
   m.onBeforeCompile = (s) => {
     s.uniforms.uFocus = focus;
+    s.uniforms.uTide = tide;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOut;')
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -56,7 +60,7 @@ export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4
         #endif
         vOut = (modelMatrix * outP).xyz;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vOut; uniform vec3 uFocus;\n' + GRIME + '')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vOut; uniform vec3 uFocus; uniform float uTide;\n' + GRIME + '')
       .replace('#include <map_fragment>', `
         vec3 sight = uFocus - cameraPosition;
         float along = dot(vOut - cameraPosition, sight) / dot(sight, sight);

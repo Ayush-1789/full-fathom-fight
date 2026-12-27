@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
-import type { BoatState } from '../core/types';
+import type { BoatState, BoatType } from '../core/types';
 import type { World } from '../core/world';
 import { makeGunboat } from './gunboat';
 
@@ -22,11 +22,11 @@ export class BoatView {
   private down = 0;
 
   /** Only the player's own boat gets the outline that shows while diving. */
-  constructor(private readonly world: World, color: string, own: boolean) {
+  constructor(private readonly world: World, color: string, own: boolean, readonly type: BoatType) {
     this.group.add(this.body, this.outline);
     this.group.rotation.order = 'YXZ';
 
-    const { model, jets } = makeGunboat(color, own);
+    const { model, jets } = makeGunboat(color, own, type);
     this.jets = jets;
     this.body.add(model);
     model.traverse((o) => { o.castShadow = false; });

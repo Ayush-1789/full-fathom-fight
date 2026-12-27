@@ -4,6 +4,7 @@ import dive from './dive.json';
 import handling from './handling.json';
 import sea from './sea.json';
 import combat from './combat.json';
+import match from './match.json';
 import bots from './bots.json';
 import roster from './roster.json';
 import practiceBay from './map-practice-bay.json';
@@ -18,5 +19,5 @@ export const ROSTER = roster as readonly { name: string; color: string; style?: 
 
 /** A fresh copy, so live tuning never changes the originals. */
 export function loadGameConfig(): GameConfig {
-  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, map: practiceBay })) as GameConfig;
+  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, match, map: practiceBay })) as GameConfig;
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { clamp, lerp, seededRandom, smoothstep } from '../core/math';
 import { waterDepth } from '../core/terrain';
-import type { MapConfig, SeaConfig } from '../core/types';
+import type { MapConfig, MatchConfig, SeaConfig, SeaState } from '../core/types';
+import { tide } from './materials';
 import { SKY_GLSL, skyUniforms } from './sky';
 
 /** Half the width of the area covered by the depth and foam textures. */
@@ -9,6 +10,8 @@ export const FIELD_HALF = 192;
 const MAX_RINGS = 10;
 /** Boats close enough to need a shadow on the water. */
 const SHADOWS = 4;
+/** Circles where mortar shells will land. */
+const MARKS = 6;
 
 export interface Shadow { x: number; z: number; heading: number; strength: number; size: number }
 
@@ -97,7 +100,7 @@ function tiling(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, size: 
   return t;
 }
 
-/** R is seabed depth from the core. G is distance to anything that should have foam around it. */
+/** R is seabed depth at high tide, from the core. G is distance to rocks and hulls that should have foam around them. */
 function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
   const data = new Uint16Array(size * size * 4);
   for (let j = 0; j < size; j++) {
@@ -105,7 +108,7 @@ function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
       const x = ((i + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
       const z = ((j + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
       const depth = waterDepth(map, x, z);
-      let shore = depth;
+      let shore = 60;
       for (const ob of map.obstacles) {
         if (ob.id === 'pier') continue;
         const dx = x - ob.x, dz = z - ob.z;
@@ -161,13 +164,14 @@ export class Water {
   private readonly rings: THREE.Vector4[] = Array.from({ length: MAX_RINGS }, () => new THREE.Vector4());
   private ringCount = 0;
 
-  constructor(map: MapConfig, sea: SeaConfig, private readonly phases: readonly number[]) {
+  constructor(map: MapConfig, sea: SeaConfig, private readonly match: MatchConfig, private readonly phases: readonly number[]) {
     const n = sea.waves.length;
     this.grids = { high: makeGrid(290), low: makeGrid(190) };
     const material = new THREE.ShaderMaterial({
       transparent: true,
-      depthWrite: false,
-      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS },
+      // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 400,
+      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS },
       uniforms: {
         uTime: { value: 0 },
         uWaveA: { value: sea.waves.map(() => new THREE.Vector4()) },
@@ -181,12 +185,18 @@ export class Water {
         ...skyUniforms,
         uRings: { value: this.rings },
         uShadow: { value: Array.from({ length: SHADOWS }, () => new THREE.Vector4()) },
+        uLevel: tide,
+        // Whirlpool: middle, strength, size of the dip. Giant wave: direction, crest, strength, then offset, height, length and band.
+        uWhirl: { value: new THREE.Vector4() }, uWhirlR: { value: new THREE.Vector2() },
+        uGiant: { value: new THREE.Vector4() }, uGiantB: { value: new THREE.Vector4() }, uPath: { value: 0 },
+        uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
       vertexShader: `
         uniform float uTime, uHalf; uniform vec4 uWaveA[WAVES]; uniform vec2 uWaveB[WAVES]; uniform vec4 uSea; uniform sampler2D uDepth;
+        uniform float uLevel; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
-        // Must match waveHeight() in core/waves.ts.
+        // Must match waveHeight() in core/waves.ts and eventHeight() in core/match.ts.
         float sea(vec2 p){
           float h = 0.;
           for (int i = 0; i < WAVES; i++) {
@@ -194,22 +204,29 @@ export class Water {
             float ph = a.z * (dot(p, a.xy) - a.w * uTime) + uWaveB[i].y;
             h += uWaveB[i].x * (2. * pow((sin(ph) + 1.) * .5, uSea.y) - 1.);
           }
-          return h * uSea.x;
+          h *= uSea.x;
+          if (uWhirl.z > 0.) { float d = length(p - uWhirl.xy) / (uWhirlR.x * .36); h -= uWhirl.w * uWhirl.z * exp(-d * d); }
+          if (uGiant.w > 0.) {
+            float d = (dot(p, uGiant.xy) - uGiant.z) / uGiantB.z;
+            if (abs(d) < 4.) h += uGiantB.y * uGiant.w * exp(-d * d) * smoothstep(uGiantB.w, uGiantB.w * .7, abs(p.x * uGiant.y - p.y * uGiant.x - uGiantB.x));
+          }
+          return h;
         }
         void main(){
           vec2 p = position.xz;
-          float depth = texture2D(uDepth, (p + uHalf) / (2. * uHalf)).r;
+          float depth = texture2D(uDepth, (p + uHalf) / (2. * uHalf)).r + uLevel;
           float shoal = uSea.w + (1. - uSea.w) * smoothstep(0., uSea.z, depth);
           float h = sea(p);
           float e = .8;
           vNormalW = normalize(vec3((h - sea(p + vec2(e, 0.))) * shoal, e, (h - sea(p + vec2(0., e))) * shoal));
           vCrest = h * shoal;
-          vPos = vec3(p.x, h * shoal, p.y);
+          vPos = vec3(p.x, h * shoal + uLevel, p.y);
           gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.);
         }`,
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
-        uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS];
+        uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS];
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
         vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
@@ -217,7 +234,7 @@ export class Water {
           vec2 p = vPos.xz;
           vec2 uv = (p + uHalf) / (2. * uHalf);
           vec4 field = texture2D(uDepth, uv);
-          float depth = field.r, shore = field.g;
+          float depth = field.r + uLevel, shore = min(depth, field.g);
           vec3 toEye = cameraPosition - vPos;
           float dist = length(toEye);
           vec3 V = toEye / dist;
@@ -278,6 +295,22 @@ export class Water {
             float d = abs(length(p - g.xy) - g.z);
             cover = max(cover, g.w * (1. - smoothstep(.0, 1.1, d)) * .95);
           }
+          float hole = 0.;
+          if (uWhirl.z > 0.) {
+            // Long arms of foam winding into the hole.
+            vec2 w = p - uWhirl.xy; float wd = length(w), wa = atan(w.y, w.x);
+            float arms = .5 + .5 * sin(wa * 3. - log(max(wd, 1.)) * 7.5 - uTime * 3.4 + soft * 2.);
+            float inside = uWhirl.z * smoothstep(uWhirlR.x, uWhirlR.x * .3, wd);
+            cover = max(cover, inside * (.18 + .62 * arms * arms) + uWhirl.z * .8 * smoothstep(uWhirlR.y * 1.5, uWhirlR.y * .7, wd));
+            hole = uWhirl.z * smoothstep(uWhirlR.x * .5, 0., wd);
+          }
+          float along = dot(p, uGiant.xy), across = p.x * uGiant.y - p.y * uGiant.x - uGiantB.x;
+          float band = smoothstep(uGiantB.w, uGiantB.w * .8, abs(across));
+          if (uGiant.w > 0.) {
+            float g = (along - uGiant.z) / uGiantB.z;
+            // Breaking crest, and foam torn off behind it.
+            cover = max(cover, uGiant.w * band * (smoothstep(.55, .0, abs(g - .12)) * 1.05 + smoothstep(-3.4, -.4, g) * step(g, 0.) * .5 * (.4 + soft)));
+          }
           float mat = texture2D(uFoamMap, p / 9.5 + r * .02).r * .6 + texture2D(uFoamMap, p.yx / 3.7).r * .4;
           float foam = smoothstep(1. - cover, 1.42 - cover, mat) * smoothstep(0., .12, cover);
           // Milky water left behind under the foam.
@@ -285,6 +318,29 @@ export class Water {
           float lit = .42 + .75 * max(dot(N, normalize(vec3(uSunSky.x, .55, uSunSky.z))), 0.);
           vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade;
           col = mix(col, white, clamp(foam, 0., 1.) * .94);
+
+          col *= 1. - hole * .5 * (1. - foam);
+          if (uPath > 0.) {
+            // Arrows on the water show the way of the giant wave before it comes.
+            float chevron = fract((along + abs(across) * .55) / 34. - uTime * .5);
+            float mark = smoothstep(.0, .07, chevron) * smoothstep(.08, .07, chevron) * smoothstep(uGiantB.w, uGiantB.w * .93, abs(across)) * step(uGiant.z, along);
+            mark = max(mark, .8 * smoothstep(1.1, .3, abs(abs(across) - uGiantB.w * .95)) * step(uGiant.z, along));
+            // Broken up by the water, like dye rather than paint.
+            mark *= .35 + .65 * smoothstep(.25, .6, mat + soft * .3);
+            col = mix(col, vec3(1., .42, .10), mark * uPath * .4 * smoothstep(260., 90., dist));
+          }
+          for (int i = 0; i < MARKS; i++) {
+            // Mortar: a red circle that fills up as the shell comes down. Your own is blue.
+            vec4 g = uMarks[i];
+            if (g.z <= 0.) continue;
+            float d = length(p - g.xy) / g.z;
+            if (d > 1.1) continue;
+            vec3 tint = g.w > 0. ? vec3(1.5, .16, .06) : vec3(.12, .62, 1.5);
+            float t = abs(g.w);
+            float edge = smoothstep(.09, .03, abs(d - .97)) + .55 * smoothstep(.06, .02, abs(d - t));
+            edge *= .55 + .45 * smoothstep(.2, .55, mat + soft * .3);
+            col = mix(col, tint, clamp(edge * .85 + (d < t ? .22 : .08) * step(d, 1.), 0., .9));
+          }
 
           float alpha = 1. - exp(-max(depth, 0.) * .42);
           alpha = max(max(alpha, foam), mirror * .8);
@@ -315,6 +371,29 @@ export class Water {
       u.uWaveB!.value[i].set(w.height, this.phases[i]);
     });
     u.uSea!.value.set(sea.amplitude, sea.crestSharpness, sea.shoalDepth, sea.shoalMin);
+  }
+
+  /** Copies the tide and the sea event from the core. */
+  syncEvent(s: SeaState): void {
+    const u = this.mesh.material.uniforms, { whirlpool: w, wave } = this.match;
+    tide.value = s.level;
+    u.uWhirl!.value.set(s.whirlX, s.whirlZ, s.whirl, w.dip);
+    u.uWhirlR!.value.set(w.radius, w.core);
+    u.uGiant!.value.set(s.dirX, s.dirZ, s.front, s.giant);
+    u.uGiantB!.value.set(s.offset, wave.height, wave.length, wave.band);
+    const want = s.marked && s.front !== 0 ? 1 : 0;
+    u.uPath!.value += (want - u.uPath!.value) * 0.06;
+    if (u.uPath!.value < 0.01) u.uPath!.value = 0;
+  }
+
+  /** Where shells will land. `progress` runs from 0 to 1. */
+  marks(list: readonly { x: number; z: number; radius: number; progress: number; own: boolean }[]): void {
+    const u = this.mesh.material.uniforms.uMarks!.value as THREE.Vector4[];
+    for (let i = 0; i < MARKS; i++) {
+      const m = list[i];
+      if (m) u[i]!.set(m.x, m.z, m.radius, Math.max(0.02, m.progress) * (m.own ? -1 : 1));
+      else u[i]!.set(0, 0, 0, 0);
+    }
   }
 
   /** Rings last for one frame. Call this every frame while a ring should show. */

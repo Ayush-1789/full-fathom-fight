@@ -5,6 +5,7 @@ import { isUnder } from '../core/dive';
 import type { BoatState, Cause, GameEvent, ItemType } from '../core/types';
 import type { World } from '../core/world';
 import { ROSTER } from '../data';
+import { standings } from './setup';
 import { ITEM_ICONS } from '../render/arsenal';
 import type { GameRenderer } from '../render/gameRenderer';
 import type { Frame } from '../session/localSession';
@@ -12,8 +13,8 @@ import type { Frame } from '../session/localSession';
 /** The core works in metres per second. The HUD shows knots. */
 const KNOTS = 1.944;
 const RING = 2 * Math.PI * 42;
-const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines' };
-const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine' };
+const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar' };
+const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave' };
 const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const make = (className: string, parent: HTMLElement) => {
   const e = document.createElement('div');
@@ -62,6 +63,11 @@ export class Hud {
   private late = 1;
   private shownItem = '';
   private shownTally = '';
+  private shownClock = '';
+  /** When the dive started, to notice a tap that was too short to stay under. */
+  private divedAt = 0;
+  /** Set in touch mode, where a short tap on Dive is a common mistake. */
+  tapHint = () => false;
 
   constructor(private readonly world: World, private readonly renderer: GameRenderer, private readonly me = 0) {
     this.diveRing.style.strokeDasharray = `${RING}`;
@@ -83,18 +89,27 @@ export class Hud {
     e.classList.add('show');
   }
 
-  say(text: string): void {
+  say(text: string, seconds = 1.3): void {
     this.toast.textContent = text;
     this.replay(this.toast);
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), 1300);
+    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), seconds * 1000);
   }
 
   onEvent(e: GameEvent, frame: Frame): void {
     if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
     if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.replay(this.hitMark);
     if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
+    if (e.type === 'seaWarning') this.say(e.kind === 'whirlpool' ? 'Whirlpool forming in the middle' : 'Giant wave coming. Point your bow at it', 3.2);
+    if (e.type === 'tideFalling') this.say('The tide is falling. Watch the sandbars', 2.6);
+    if (e.type === 'rush') this.say('Final rush. Crates return twice as fast', 2.6);
+    if (e.type === 'harpoonHit' && e.by === this.me) this.say(`Hooked ${nameOf(e.boat)}`);
     if (e.boat !== this.me) return;
+    if (e.type === 'harpoonHit') this.say('Hooked. Boost or dive to break free', 2);
+    if (e.type === 'thrown') this.say('Thrown by the wave');
+    if (e.type === 'diveStart') this.divedAt = this.world.time;
+    if (e.type === 'foamWarning' && e.reason === 'released' && this.world.time - this.divedAt < 0.65 && this.tapHint()) this.say('Hold the dive button to stay under', 2.2);
+    if (e.type === 'foamWarning' && e.reason === 'shockwave') this.say('Forced up by a shockwave');
     if (e.type === 'hit') {
       const from = frame.boats.find((b) => b.id === e.by);
       if (from) this.hurts.push({ el: make('hurt', this.arrowBox), x: from.x, z: from.z, left: 1.2 });
@@ -150,7 +165,7 @@ export class Hud {
     const n = 16;
     for (let i = 1; i < n; i++) {
       const x = b.x + ((o.x - b.x) * i) / n, z = b.z + ((o.z - b.z) * i) / n;
-      if (this.world.depthAt(x, z) < -3 || hitsObstacle(this.world.config.map, x, z, 0, 'shots')) return true;
+      if (this.world.groundAt(x, z) > 3 || hitsObstacle(this.world.config.map, x, z, 0, 'shots')) return true;
     }
     return false;
   }
@@ -187,6 +202,16 @@ export class Hud {
       arrow.style.setProperty('--near', String(clamp(1.35 - ahead / 90, 0.6, 1.3)));
       place(arrow, this.bearing(b, t.x, t.z));
       nearest = Math.min(nearest ?? Infinity, ahead);
+    }
+    // The giant wave, from the warning until it has gone past.
+    const sea = this.world.sea(frame.time);
+    const gap = b.x * sea.dirX + b.z * sea.dirZ - sea.front;
+    if (sea.marked && this.world.plan.kind === 'wave' && gap > -6 && Math.abs(b.x * sea.dirZ - b.z * sea.dirX - sea.offset) < this.world.config.match.wave.band * 1.05) {
+      const arrow = (this.threats[used] ??= make('threat', this.arrowBox));
+      used++;
+      arrow.hidden = false;
+      arrow.style.setProperty('--near', String(clamp(1.7 - gap / 130, 0.9, 1.6)));
+      place(arrow, this.bearing(b, b.x - sea.dirX * 50, b.z - sea.dirZ * 50));
     }
     for (let i = used; i < this.threats.length; i++) this.threats[i]!.hidden = true;
 
@@ -228,6 +253,23 @@ export class Hud {
     }
   }
 
+  private clock(): void {
+    const { timed, timeLeft, matchTime, plan, config: { match } } = this.world;
+    const left = Math.ceil(timeLeft - 1e-6);
+    const until = Math.ceil(match.event.from - matchTime);
+    const note = !timed ? '' : matchTime >= match.event.warnAt && matchTime < match.event.to
+      ? `${plan.kind === 'whirlpool' ? 'Whirlpool' : 'Giant wave'}${until > 0 ? ` in ${until}` : ''}`
+      : matchTime >= match.rush.at ? 'Final rush' : matchTime >= match.tide.from ? 'Low tide' : '';
+    const text = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}|${note}`;
+    if (text === this.shownClock) return;
+    this.shownClock = text;
+    const box = get('clock');
+    box.hidden = !timed;
+    box.dataset.late = String(left <= 10);
+    get('clock-time').textContent = text.split('|')[0]!;
+    get('clock-note').textContent = note;
+  }
+
   private status(b: BoatState, dt: number): void {
     const { dive, handling, boats } = this.world.config;
     const speed = b.sunk ? 0 : Math.hypot(b.vx, b.vz);
@@ -249,13 +291,20 @@ export class Hud {
       this.itemLabel.textContent = b.item ? ITEM_NAMES[b.item] : 'No item';
       this.item.classList.toggle('full', !!b.item);
     }
-    const tally = `${b.sinks}/${b.deaths}`;
+    this.clock();
+    const order = standings(this.world);
+    const tally = order.map((o) => `${o.id}:${o.sinks}/${o.id === this.me ? o.deaths : ''}`).join();
     if (tally !== this.shownTally) {
       this.shownTally = tally;
       this.tally.replaceChildren();
-      for (const [n, word] of [[b.sinks, 'sunk'], [b.deaths, 'lost']] as const) {
-        const e = make('', this.tally);
-        e.innerHTML = `<b>${n}</b> ${word}`;
+      // The first three, and the player's own place when that is lower.
+      const mine = order.findIndex((o) => o.id === this.me);
+      for (const i of mine > 2 ? [0, 1, 2, mine] : [0, 1, 2]) {
+        const o = order[i];
+        if (!o) continue;
+        const e = make(o.id === this.me ? 'place me' : 'place', this.tally);
+        for (const text of [String(i + 1), nameOf(o.id), String(o.sinks)]) e.append(Object.assign(document.createElement('span'), { textContent: text }));
+        e.style.setProperty('--c', colorOf(o.id));
       }
     }
 

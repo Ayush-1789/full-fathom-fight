@@ -1,6 +1,6 @@
 import { lerp } from '../core/math';
 import { STEP, type World } from '../core/world';
-import type { BoatInput, BoatState, Crate, GameEvent, Mine, Shot, Torpedo } from '../core/types';
+import type { BoatInput, BoatState, Crate, GameEvent, Harpoon, Mine, Shot, Strike, Tether, Torpedo } from '../core/types';
 
 /** Anything that can drive a boat: keyboard and bots now, online players later. */
 export interface Controller {
@@ -17,6 +17,9 @@ export interface Frame {
   torpedoes: Torpedo[];
   mines: Mine[];
   crates: Crate[];
+  harpoons: Harpoon[];
+  tethers: Tether[];
+  strikes: Strike[];
 }
 
 const MAX_LAG_STEPS = 15;
@@ -52,6 +55,9 @@ export class LocalSession {
       torpedoes: w.torpedoes.map((t) => ({ ...t })),
       mines: w.mines.map((m) => ({ ...m })),
       crates: w.crates.map((c) => ({ ...c })),
+      harpoons: w.harpoons.map((h) => ({ ...h })),
+      tethers: w.tethers.map((t) => ({ ...t })),
+      strikes: w.strikes.map((s) => ({ ...s })),
     });
     if (this.history.length > MAX_LAG_STEPS + 2) this.history.shift();
   }
@@ -64,7 +70,7 @@ export class LocalSession {
     while (this.leftover >= STEP) {
       this.leftover -= STEP;
       for (const e of this.world.step(new Map(this.controllers.map((c) => [c.boatId, c.read()])))) {
-        if (this.lagMs > 0 && e.boat !== this.me) this.late.push({ at: this.world.time + this.lagMs / 1000, event: e });
+        if (this.lagMs > 0 && e.boat !== this.me && e.boat >= 0) this.late.push({ at: this.world.time + this.lagMs / 1000, event: e });
         else events.push(e);
       }
       this.remember();
@@ -97,7 +103,8 @@ export class LocalSession {
       f.boats.filter((b) => (b.id === this.me) === mine).map((b) => blend(before.boats.find((o) => o.id === b.id), b, t));
     const back = STEP * (1 - t);
     const speed = this.world.config.combat.torpedo.speed;
-    const pick = <T extends { by: number }>(key: 'shots' | 'torpedoes') =>
+    const reach = this.world.config.combat.harpoon.speed;
+    const pick = <T extends { by: number }>(key: 'shots' | 'torpedoes' | 'harpoons' | 'strikes') =>
       [...now[key].filter((s) => s.by === this.me), ...then[key].filter((s) => s.by !== this.me)] as unknown as T[];
     return {
       time: this.viewTime,
@@ -106,6 +113,9 @@ export class LocalSession {
       torpedoes: pick<Torpedo>('torpedoes').map((s) => ({ ...s, x: s.x - Math.sin(s.heading) * speed * back, z: s.z - Math.cos(s.heading) * speed * back })),
       mines: then.mines,
       crates: now.crates,
+      harpoons: pick<Harpoon>('harpoons').map((s) => ({ ...s, x: s.x - Math.sin(s.heading) * reach * back, z: s.z - Math.cos(s.heading) * reach * back })),
+      tethers: now.tethers,
+      strikes: pick<Strike>('strikes'),
     };
   }
 }

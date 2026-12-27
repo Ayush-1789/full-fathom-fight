@@ -16,7 +16,9 @@ import { Skirmish } from './session/skirmish';
 import { Tutorial } from './session/tutorial';
 import { Coach } from './ui/coach';
 import { ControlsScreen } from './ui/controlsScreen';
+import { Haptics } from './ui/haptics';
 import { Hud } from './ui/hud';
+import { Setup, showResults } from './ui/setup';
 import { TuningPanel } from './ui/tuningPanel';
 
 const PLAYER = 0;
@@ -36,10 +38,14 @@ const session = new LocalSession(world, [player], PLAYER);
 const skirmish = new Skirmish(world, session, player, loadBotSettings());
 /** Set while the tutorial runs in place of a fight. */
 let tutorial: Tutorial | null = null;
+const setup = new Setup(config, (type) => skirmish.choose(type));
+skirmish.type = setup.boat;
 // Bots fight behind the title until the player joins.
 skirmish.restart(true);
 const renderer = new GameRenderer(el('game'), world, PLAYER, touch.on && Math.min(screen.width, screen.height) < 600);
 const hud = new Hud(world, renderer, PLAYER);
+hud.tapHint = () => touch.on;
+const haptics = new Haptics(PLAYER, () => touch.on);
 const sound = new Sound();
 const controls = new ControlsScreen(bindings, touch);
 const coach = new Coach(bindings, config, () => touch.on);
@@ -48,7 +54,7 @@ if (!import.meta.env.DEV) el('tuning-hint').remove();
 const panel = !import.meta.env.DEV ? null : new TuningPanel(config, renderer, session, skirmish.settings, () => skirmish.fill(), PLAYER, (text) => hud.say(text));
 panel?.show(false);
 
-type Mode = 'loading' | 'title' | 'playing' | 'paused';
+type Mode = 'loading' | 'title' | 'setup' | 'playing' | 'paused' | 'over';
 let mode: Mode = 'loading';
 
 function setMode(next: Mode): void {
@@ -57,7 +63,7 @@ function setMode(next: Mode): void {
   setShake();
   player.enabled = mode === 'playing';
   panel?.show(mode === 'playing' || mode === 'paused');
-  sound.setPaused(mode !== 'playing');
+  sound.setPaused(mode !== 'playing' && mode !== 'over');
 }
 
 /** Phones play better without the browser bars. Not every phone allows it. */
@@ -89,7 +95,12 @@ function toMenu(): void {
 }
 
 const press = (id: string, act: () => void) => el(id).addEventListener('click', act);
-press('play', () => begin('fight'));
+press('play', () => setMode('setup'));
+press('start', () => begin('fight'));
+press('setup-back', () => setMode('title'));
+press('rematch', () => begin('fight'));
+press('over-boat', () => { toMenu(); setMode('setup'); });
+press('over-menu', toMenu);
 press('learn', () => begin('tutorial'));
 press('title-controls', () => controls.show());
 press('resume', () => { void goFullScreen(); setMode('playing'); });
@@ -131,15 +142,23 @@ slider('music-volume', 'music');
 slider('effects-volume', 'effects');
 const calm = el('calm-camera') as HTMLInputElement;
 // No shaking behind the title either.
-const setShake = () => (renderer.rig.shakeScale = mode === 'title' ? 0 : calm.checked ? 0.15 : 1);
+const setShake = () => (renderer.rig.shakeScale = mode === 'title' || mode === 'setup' || mode === 'over' ? 0 : calm.checked ? 0.15 : 1);
 calm.addEventListener('change', setShake);
+const vibration = el('vibration') as HTMLInputElement;
+vibration.checked = haptics.on;
+vibration.addEventListener('change', () => haptics.set(vibration.checked));
+if (!Haptics.possible) el('vibration-row').remove();
 
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const action = bindings.actionOf(e.code);
-  if (mode === 'title') {
+  if (mode === 'title' || mode === 'setup' || mode === 'over') {
+    if (mode === 'setup' && e.code === 'Escape') setMode('title');
     // A button chosen with Tab gets the key instead.
-    if ((e.code === 'Enter' || e.code === 'Space') && !(document.activeElement instanceof HTMLButtonElement)) { e.preventDefault(); begin('fight'); }
+    if ((e.code === 'Enter' || (e.code === 'Space' && mode !== 'over')) && !(document.activeElement instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      if (mode === 'title') setMode('setup'); else begin('fight');
+    }
     return;
   }
   if (e.code === 'Escape' || action === 'pause') {
@@ -164,6 +183,13 @@ document.addEventListener('click', () => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'playing') setMode('paused'); });
 
+/** How close the whirlpool or the giant wave is, for its sound. */
+function roar(b: { x: number; z: number }, time: number): number {
+  const s = world.sea(time);
+  if (s.whirl > 0) return s.whirl * Math.max(0, 1 - Math.hypot(b.x - s.whirlX, b.z - s.whirlZ) / 110);
+  return s.giant * Math.max(0, 1 - Math.abs(b.x * s.dirX + b.z * s.dirZ - s.front) / 90);
+}
+
 let last = performance.now();
 let wasCooling = false;
 function frame(now: number): void {
@@ -172,27 +198,33 @@ function frame(now: number): void {
   last = now;
   if (mode === 'loading' || mode === 'paused') return;
 
+  const menu = mode === 'title' || mode === 'setup';
   const events = session.advance(dt);
   const view = session.frame();
   const boat = view.boats.find((b) => b.id === PLAYER)!;
   for (const e of events) {
     renderer.onEvent(e, view);
-    if (mode === 'title') continue;
+    if (menu) continue;
+    if (mode === 'playing') haptics.onEvent(e);
     sound.onEvent(e, boat, renderer.rig.facing);
     hud.onEvent(e, view);
     panel?.onEvent(e);
   }
   if (mode === 'playing' && tutorial?.update(events, dt)) sound.stepDone();
-  coach.update(mode === 'title' ? null : tutorial);
+  coach.update(menu ? null : tutorial);
+  if (mode === 'playing' && world.over) {
+    sound.matchOver(showResults(world, PLAYER));
+    setMode('over');
+  }
   const cooling = boat.diveCooldown > 0;
   if (wasCooling && !cooling) sound.diveReady();
   wasCooling = cooling;
 
-  renderer.render(view, dt, mode === 'title');
+  renderer.render(view, dt, mode === 'over' ? 'over' : menu ? 'menu' : 'play');
   // After the camera has moved, so names and arrows stay on their boats.
   const torpedo = mode === 'playing' ? hud.update(view, dt) : null;
   hud.guide(view, tutorial?.guide() ?? null);
-  sound.update(boat, player.throttle, dt, torpedo);
+  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time));
 }
 
 void renderer.load().finally(() => {

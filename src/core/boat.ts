@@ -130,8 +130,8 @@ export function stepHeight(b: BoatState, seaHeight: number, h: HandlingConfig, d
   const crest =
     b.waterTime >= h.launchRest && b.vy >= h.launchMinRise && speed >= h.launchMinSpeed && freeY > seaHeight;
   if (crest && b.divePhase === 'surface') {
-    launch(b, b.vy * h.launchPop, events);
-    b.y = freeY;
+    launch(b, Math.min(b.vy * h.launchPop, h.launchMax), events);
+    b.y = Math.min(freeY, b.y + b.vy * dt);
     return;
   }
   b.vy = (seaHeight - b.y) / dt;

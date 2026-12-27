@@ -1,4 +1,5 @@
 import { aimTarget, canBeHit, leadPoint } from '../core/combat';
+import { bandAt } from '../core/match';
 import { hitsObstacle } from '../core/collide';
 import { isUnder, showsBubbles } from '../core/dive';
 import { clamp, seededRandom } from '../core/math';
@@ -42,6 +43,8 @@ export class BotController implements Controller {
   private alarm = 0;
   private useItem = false;
   private drift = false;
+  /** Whether this bot knows how to meet the giant wave, decided once a match. */
+  private seaWise = { round: -1, yes: false };
   /** Below 1 when something solid is close ahead. */
   private pace = 1;
 
@@ -152,6 +155,17 @@ export class BotController implements Controller {
       if (near < Math.max(style.keep, 9) && !isUnder(me) && (style.ram < 0.6 || (facing && me.health < 45))) want += (angle(target) > 0 ? -1 : 1) * 0.75;
     }
 
+    // Meet the giant wave with the bow or the stern.
+    const sea = world.sea();
+    if (sea.giant > 0 && this.plan.kind !== 'dodge') {
+      if (this.seaWise.round !== world.round) this.seaWise = { round: world.round, yes: random() < 0.3 + settings.skill * 0.6 };
+      const gap = me.x * sea.dirX + me.z * sea.dirZ - sea.front;
+      if (this.seaWise.yes && gap > -4 && gap < 48 && bandAt(world.config.match, sea, me.x, me.z) > 0.3) {
+        const along = Math.atan2(sea.dirX, sea.dirZ);
+        want = Math.abs(wrap(along - me.heading)) < Math.PI / 2 ? along : along + Math.PI;
+      }
+    }
+
     // 4. Dive to escape, or to come up under someone
     if (this.diveFor <= 0 && me.diveCooldown <= 0 && !me.airborne && me.divePhase === 'surface' && world.depthAt(me.x, me.z) > world.config.dive.minDepth + 1) {
       const chaser = enemies.find((e) => range(e) < 34 && Math.abs(wrap(Math.atan2(me.x - e.x, me.z - e.z) - e.heading)) < 0.3);
@@ -183,6 +197,19 @@ export class BotController implements Controller {
       if ((tail && random() < 0.4) || random() < 0.01) this.useItem = true;
     }
 
+    if (target && !isUnder(me)) {
+      const near = range(target), off = Math.abs(angle(target)), { combat } = world.config;
+      const eager = 0.15 + settings.skill * 0.4;
+      const seen = world.time - target.seen < 0.3;
+      if (me.item === 'harpoon' && seen && near > 9 && near < combat.harpoon.range - 3 && off < combat.harpoon.aimAngle * 0.6 * DEG && random() < eager && this.clearLine(me, target)) this.useItem = true;
+      if (me.item === 'mortar' && seen && near > 16 && near < combat.mortar.range - 10 && off < combat.mortar.aimAngle * 0.8 * DEG && random() < eager) this.useItem = true;
+    }
+    if (!isUnder(me)) {
+      const close = enemies.filter((e) => range(e) < world.config.combat.shockwave.radius - 2).length;
+      if (me.item === 'shockwave' && (close > 1 || (close === 1 && random() < 0.25))) this.useItem = true;
+      if (me.item === 'shield' && this.alarm > 0 && (me.health < 65 || random() < 0.12)) this.useItem = true;
+    }
+
     this.wish = this.safeHeading(me, want);
     const turn = Math.abs(wrap(this.wish - me.heading));
     const fast = Math.hypot(me.vx, me.vz) > 15;
@@ -207,6 +234,7 @@ export class BotController implements Controller {
     const minDepth = under ? this.world.config.dive.minDepth + 0.5 : 1.2;
     const base = me.heading + clamp(wrap(want - me.heading), -1.9, 1.9);
     let best = base, bestCost = Infinity;
+    const sea = this.world.sea(), pool = this.world.config.match.whirlpool.radius * 0.55;
     for (let i = 0; i < 13; i++) {
       const off = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * 0.26;
       const h = base + off;
@@ -215,6 +243,7 @@ export class BotController implements Controller {
         const x = me.x + Math.sin(h) * d, z = me.z + Math.cos(h) * d;
         if (this.world.depthAt(x, z) < minDepth || hitsObstacle(map, x, z, 2.6, under ? 'divers' : 'boats')) cost += weight;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
+        if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => m.by !== me.id && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
       }
       if (cost < bestCost) { bestCost = cost; best = h; }

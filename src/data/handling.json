@@ -26,6 +26,7 @@
   "launchMinRise": 2.4,
   "launchPop": 1.18,
   "launchRest": 0.9,
+  "launchMax": 12.5,
   "hullReach": 3,
 
   "bounce": 0.35,

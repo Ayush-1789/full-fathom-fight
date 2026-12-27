@@ -162,7 +162,7 @@ export class Effects {
         this.sparks(x, sea() + 0.9, z, clamp(e.impact * 1.6, 6, 45), 6 + e.impact * 0.3);
         break;
       case 'explode': {
-        const size = e.kind === 'torpedo' ? 1.35 : 1.15;
+        const size = e.kind === 'torpedo' ? 1.35 : e.kind === 'mortar' ? 1.8 : 1.15;
         const h = sea();
         this.burst(x, z, 2.2, 5, 17, 0, 0, 0.8);
         this.explosion(x, h, z, size);
@@ -171,6 +171,36 @@ export class Effects {
         this.foam.stamp(x, z, 6, 0.95);
         break;
       }
+      case 'harpoonFire':
+        for (let i = 0; i < 6; i++) this.particles.spawn({ look: Look.Smoke, x, y: y + 1.3, z, vx: vx + Math.sin(e.heading) * (3 + i) + rnd(1), vy: 0.6 + rnd(0.4), vz: vz + Math.cos(e.heading) * (3 + i) + rnd(1), size: 0.25, grow: 1.1, life: 0.6, alpha: 0.35, color: GREY, gravity: -0.4, drag: 2.5 });
+        break;
+      case 'harpoonHit':
+      case 'harpoonSnap':
+        this.sparks(x, y + 1, z, 18, 9);
+        break;
+      case 'shieldUp':
+        this.addRing(x, z, 1.5, 6, 0.5, 0.8);
+        for (let i = 0; i < 26; i++) { const a = Math.random() * 6.283; this.particles.spawn({ look: Look.Spark, x: x + Math.sin(a) * 2.6, y: y + Math.random() * 2, z: z + Math.cos(a) * 2.6, vx, vy: 2 + Math.random() * 5, vz, size: 0.05, life: 0.5, color: COLD, gravity: 0 }); }
+        break;
+      case 'shockwave': {
+        const r = this.world.config.combat.shockwave.radius;
+        for (const [from, life, k] of [[1, 0.5, 1], [0.5, 0.7, 0.9], [0.2, 0.95, 0.6]] as const) this.addRing(x, z, from, r, life, k);
+        for (let i = 0; i < 90; i++) {
+          const a = (i / 90) * 6.283, s = Math.sin(a), c = Math.cos(a);
+          this.particles.spawn({ look: Look.Spray, x: x + s * 2, y: sea() + 0.2, z: z + c * 2, vx: s * (24 + rnd(4)), vy: 4 + Math.random() * 4, vz: c * (24 + rnd(4)), size: 0.5 + Math.random() * 0.5, grow: 2, life: 0.6 + Math.random() * 0.2, alpha: 0.85, drag: 1.2, floor: sea() });
+          if (i % 3 === 0) this.particles.spawn({ look: Look.Spark, x, y: y + 1, z, vx: s * 34, vy: 1 + Math.random() * 3, vz: c * 34, size: 0.07, life: 0.4, color: COLD, gravity: 2 });
+        }
+        this.foam.stamp(x, z, r * 0.8, 0.6);
+        break;
+      }
+      case 'mortarFire':
+        for (let i = 0; i < 8; i++) this.particles.spawn({ look: i < 3 ? Look.Fire : Look.Smoke, x, y: y + 2, z, vx: vx + rnd(1.5), vy: 7 + i * 2, vz: vz + rnd(1.5), size: 0.5, grow: 2, life: i < 3 ? 0.2 : 0.9, alpha: i < 3 ? 1 : 0.4, color: i < 3 ? FLASH : GREY, gravity: 0, drag: 2.6 });
+        this.flash(x, y + 2, z, 260);
+        break;
+      case 'thrown':
+        this.burst(x, z, 2.4, 9, 13, vx, vz);
+        this.foam.stamp(x, z, 6, 0.95);
+        break;
       case 'sink':
         this.explosion(x, y + 0.4, z, 1.9);
         this.burst(x, z, 1.6, 7, 11);
@@ -286,8 +316,32 @@ export class Effects {
       const ease = 1 - (1 - t) * (1 - t);
       this.water.ring(r.x, r.z, r.from + (r.to - r.from) * ease, r.strength * (1 - t));
     }
+    if (own) this.seaSpray(f.time, own, dt);
     this.light.intensity *= Math.exp(-11 * dt);
     this.particles.update(dt, camera);
+  }
+
+  /** Spray torn off the giant wave near the player, and mist over the whirlpool. */
+  private seaSpray(time: number, me: BoatState, dt: number): void {
+    const s = this.world.sea(time), { wave, whirlpool: w } = this.world.config.match;
+    if (s.giant > 0.3) {
+      const mine = me.x * s.dirZ - me.z * s.dirX;
+      for (let n = dt * 190 * (0.6 + Math.random() * 0.8); n > Math.random(); n--) {
+        const across = mine + rnd(70);
+        if (Math.abs(across - s.offset) > wave.band * 0.85) continue;
+        const x = s.dirX * s.front + s.dirZ * across, z = s.dirZ * s.front - s.dirX * across;
+        if (Math.hypot(x - me.x, z - me.z) > 110) continue;
+        const y = this.world.seaHeightAt(x, z, time);
+        this.particles.spawn({ look: Math.random() < 0.6 ? Look.Spray : Look.Mist, x: x + rnd(1.5), y: y + 0.2, z: z + rnd(1.5), vx: s.dirX * (16 + rnd(5)), vy: 3 + Math.random() * 5, vz: s.dirZ * (16 + rnd(5)), size: 0.7 + Math.random() * 1.1, grow: 2.2, life: 0.8 + Math.random() * 0.6, alpha: 0.65, gravity: 11, floor: y - 3 });
+      }
+    }
+    if (s.whirl > 0.2 && Math.hypot(s.whirlX - me.x, s.whirlZ - me.z) < 130) {
+      for (let n = dt * 70 * s.whirl; n > Math.random(); n--) {
+        const a = Math.random() * 6.283, r = 3 + Math.random() * w.radius * 0.6;
+        const x = s.whirlX + Math.sin(a) * r, z = s.whirlZ + Math.cos(a) * r, v = 9 + 60 / r;
+        this.particles.spawn({ look: Math.random() < 0.5 ? Look.Spray : Look.Mist, x, y: this.world.seaHeightAt(x, z, time) + 0.2, z, vx: Math.cos(a) * -v, vy: 1.5 + Math.random() * 2.5, vz: Math.sin(a) * v, size: 0.5 + Math.random() * 0.8, grow: 1.6, life: 0.8, alpha: 0.4, gravity: 5 });
+      }
+    }
   }
 
   /** Smoke and flames from a damaged or sinking boat. */

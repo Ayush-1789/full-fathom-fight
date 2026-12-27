@@ -55,19 +55,27 @@ export function hullDistance(b: BoatState, x: number, z: number, h: HandlingConf
   return Math.hypot(b.x + sin * along - x, b.z + cos * along - z);
 }
 
-function landPush(map: MapConfig, x: number, z: number, draft: number): Push | null {
-  const depth = waterDepth(map, x, z);
+function landPush(map: MapConfig, x: number, z: number, draft: number, level: number): Push | null {
+  const depth = waterDepth(map, x, z) + level;
   if (depth >= draft) return null;
   const e = 0.5;
   const gx = waterDepth(map, x + e, z) - waterDepth(map, x - e, z);
   const gz = waterDepth(map, x, z + e) - waterDepth(map, x, z - e);
   const g = Math.hypot(gx, gz);
-  if (g < 1e-5) return null;
+  if (g < 1e-5) {
+    // On top of a flat sandbar, when the tide has fallen: leave by the shortest way.
+    const isle = map.islands.find((i) => Math.hypot(x - i.x, z - i.z) < Math.max(i.rx, i.rz) * 1.2);
+    if (!isle) return null;
+    const c = Math.cos(isle.rot), s = Math.sin(isle.rot);
+    const across = isle.rx < isle.rz;
+    const side = Math.sign(across ? (x - isle.x) * c - (z - isle.z) * s : (x - isle.x) * s + (z - isle.z) * c) || 1;
+    return across ? { nx: c * side, nz: -s * side, depth: 1 } : { nx: s * side, nz: c * side, depth: 1 };
+  }
   return { nx: gx / g, nz: gz / g, depth: Math.min(2, ((draft - depth) / g) * 2 * e) };
 }
 
 /** Pushes the boat out of land, rocks and piers, and bounces it a little. */
-export function stepCollisions(b: BoatState, map: MapConfig, h: HandlingConfig, dt: number, events: GameEvent[]): void {
+export function stepCollisions(b: BoatState, map: MapConfig, h: HandlingConfig, dt: number, events: GameEvent[], level = 0): void {
   const maxPush = 16 * dt;
   let impact = 0;
 
@@ -100,7 +108,7 @@ export function stepCollisions(b: BoatState, map: MapConfig, h: HandlingConfig, 
       const p = obstaclePush(o, b.x + ox, b.z + oz, h.hullRadius);
       if (p) resolve(p, maxPush);
     }
-    const land = landPush(map, b.x + ox, b.z + oz, h.draft);
+    const land = landPush(map, b.x + ox, b.z + oz, h.draft, level);
     if (land) resolve(land, maxPush * 2);
   }
 

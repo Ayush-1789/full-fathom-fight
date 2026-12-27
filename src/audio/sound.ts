@@ -33,6 +33,7 @@ export class Sound {
   private drumGain!: GainNode;
   private heat = 0;
   private bubbleGain!: GainNode;
+  private roarGain!: GainNode;
   private noise!: AudioBuffer;
   private rev = 0;
 
@@ -67,6 +68,16 @@ export class Sound {
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+    // Deep noise for big water.
+    const roar = ctx.createBufferSource(), low = ctx.createBiquadFilter();
+    roar.buffer = this.noise;
+    roar.loop = true;
+    low.type = 'lowpass';
+    low.frequency.value = 210;
+    this.roarGain = gain(this.effectsGain, 0);
+    roar.connect(low).connect(this.roarGain);
+    roar.start();
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -192,7 +203,7 @@ export class Sound {
   /** `me` is the player's boat and `facing` the way the camera looks, for volume and left or right. */
   onEvent(e: GameEvent, me: BoatState, facing: number): void {
     if (!this.ctx || !this.worldGain) return;
-    const own = e.boat === me.id;
+    const own = e.boat === me.id || (e.boat === -1 && e.type !== 'crateBack');
     const dx = e.x - me.x, dz = e.z - me.z;
     const d = Math.hypot(dx, dz);
     const near = own ? 1 : clamp(1 - d / 150, 0, 1) ** 2;
@@ -234,6 +245,17 @@ export class Sound {
       case 'respawn': if (own) { this.sonar(0.14); this.whoosh(200, 900, 0.5, 0.3); } break;
       case 'pickup': this.play('crate', own ? 0.8 : 0.4); if (own) { this.tone(420, 430, 0.1, 0.16); this.tone(630, 640, 0.18, 0.16, 'triangle', 0.09); } break;
       case 'torpedoFire': this.whoosh(900, 160, 0.6, 0.8); this.play(splash, 0.8, 0.8); this.tone(210, 90, 0.4, 0.3, 'sawtooth'); break;
+      case 'harpoonFire': this.whoosh(1400, 300, 0.3, 0.7); this.play('mineDrop', 0.4, 1.7); break;
+      case 'harpoonHit': this.play('hullHit2', 0.9, 1.4); this.tone(300, 170, 0.3, 0.2, 'sawtooth'); break;
+      case 'harpoonSnap': this.tone(700, 140, 0.16, 0.3, 'square'); break;
+      case 'shieldUp': this.tone(220, 880, 0.35, 0.2, 'triangle'); this.tone(330, 1320, 0.45, 0.12, 'sine', 0.05); break;
+      case 'shockwave': this.tone(90, 26, 0.7, 0.9, 'sine'); this.whoosh(2400, 120, 0.7, 1); this.play('boom', 0.7, 0.6); break;
+      case 'mortarFire': this.play('cannon2', 0.9, 0.6); this.tone(100, 40, 0.25, 0.5, 'sine'); this.tone(1500, 420, 1.35, 0.05, 'sine', 0.15); break;
+      case 'thrown': this.play('splashBig', 1.3, 0.7); break;
+      case 'seaWarning': this.horn(e.kind === 'wave' ? 98 : 82, 2); break;
+      case 'seaStart': this.whoosh(90, 400, 2.4, 0.8); break;
+      case 'tideFalling': this.horn(131, 1); break;
+      case 'rush': this.horn(147, 1); this.tone(440, 440, 0.2, 0.16, 'square', 1.2); break;
       case 'mineDrop': this.play('mineDrop', 0.45, 0.8); this.play(splash, 0.35, 1.2); break;
     }
   }
@@ -241,6 +263,23 @@ export class Sound {
   /** A sonar ping with two fading echoes. */
   private sonar(volume: number): void {
     [1, 0.35, 0.13].forEach((v, i) => this.tone(1180, 1165, 1.1, volume * v, 'sine', i * 0.34));
+  }
+
+  /** The whole bay hears a horn before something big. */
+  private horn(low: number, times: number): void {
+    for (let i = 0; i < times; i++) {
+      this.tone(low, low * 0.985, 1.05, 0.34, 'sawtooth', i * 1.25);
+      this.tone(low * 1.5, low * 1.48, 1.05, 0.16, 'sawtooth', i * 1.25);
+      this.tone(low * 0.5, low * 0.5, 1.05, 0.3, 'triangle', i * 1.25);
+    }
+  }
+
+  /** A short rising call for a win, a falling one otherwise. */
+  matchOver(won: boolean): void {
+    (won ? [262, 330, 392, 523] : [392, 330, 294, 262]).forEach((f, i) => {
+      this.tone(f, f, i === 3 ? 1.1 : 0.32, 0.2, 'sawtooth', i * 0.2);
+      this.tone(f / 2, f / 2, i === 3 ? 1.1 : 0.32, 0.24, 'triangle', i * 0.2);
+    });
   }
 
   /** A tutorial step is done. */
@@ -254,8 +293,8 @@ export class Sound {
     this.sonar(0.16);
   }
 
-  /** `torpedo` is how close an incoming torpedo is, or null. */
-  update(b: BoatState, throttle: number, dt: number, torpedo: number | null): void {
+  /** `torpedo` is how close an incoming torpedo is, or null. `sea` is how loud the whirlpool or giant wave roars, 0 to 1. */
+  update(b: BoatState, throttle: number, dt: number, torpedo: number | null, sea = 0): void {
     if (!this.ctx || !this.bubbleGain) return;
     this.alarmIn -= dt;
     if (torpedo !== null && this.alarmIn <= 0) {
@@ -264,6 +303,7 @@ export class Sound {
       this.alarmIn = clamp(torpedo / 130, 0.09, 0.5);
     }
     const t = this.ctx.currentTime;
+    this.roarGain.gain.setTargetAtTime(sea * 1.1, t, 0.15);
     const speed = Math.hypot(b.vx, b.vz) / 24.5;
     const under = isUnder(b);
     const heat = under ? 0 : b.boostTime > 0 ? 1 : b.drifting ? 0.8 : clamp((speed - 0.55) * 1.4, 0, 0.6);

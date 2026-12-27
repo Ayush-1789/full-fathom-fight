@@ -69,6 +69,9 @@ export class Particles {
           vec3 look = normalize(aPlace.xyz - cameraPosition);
           vGlow = pow(max(dot(look, uSun), 0.), 5.);
           gl_Position = projectionMatrix * v;
+          // Counts as a little nearer than it is, so the water does not cut spray along a hard line.
+          vec4 near = projectionMatrix * vec4(v.xy, min(v.z + 1.3, -1.), 1.);
+          gl_Position.z = near.z / near.w * gl_Position.w;
         }`,
       fragmentShader: `
         varying vec2 vP; varying vec4 vTint; varying float vLook, vSeed, vGlow;

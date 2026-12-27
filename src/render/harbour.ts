@@ -4,7 +4,7 @@ import { seededRandom, smoothstep } from '../core/math';
 import { waterDepth } from '../core/terrain';
 import type { IslandConfig, MapConfig, ObstacleConfig } from '../core/types';
 import type { World } from '../core/world';
-import { glow, outdoor, scanned, texture, underwater } from './materials';
+import { glow, outdoor, scanned, texture, tide, underwater } from './materials';
 import { Builder, frustum, loft, type Section } from './shapes';
 import { makeHills } from './sky';
 
@@ -79,6 +79,7 @@ function makeTerrain(map: MapConfig): THREE.Mesh {
 
   const m = new THREE.MeshStandardMaterial({ roughness: 0.95 });
   m.onBeforeCompile = (s) => {
+    s.uniforms.uTide = tide;
     s.uniforms.uRock = { value: texture('cliff_side_diff', true) };
     s.uniforms.uGrass = { value: texture('aerial_grass_rock_diff', true) };
     s.uniforms.uSand = { value: texture('coast_sand_rocks_02_diff', true) };
@@ -87,7 +88,7 @@ function makeTerrain(map: MapConfig): THREE.Mesh {
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWp = position; vWn = normal;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand;
+        varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand; uniform float uTide;
         vec3 sides(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }`)
       .replace('#include <map_fragment>', `
         vec3 wn = normalize(vWn);
@@ -102,7 +103,7 @@ function makeTerrain(map: MapConfig): THREE.Mesh {
         ground = mix(sand, ground, smoothstep(.5, 1.7, vWp.y + (rock.r - .3) * 3.));
         float wet = 1. - smoothstep(.45, 1.25, vWp.y + (sand.r - .4));
         // Water swallows the light, so the seabed gets darker with depth.
-        diffuseColor.rgb = ground * mix(1., .46, wet) * exp(min(vWp.y + .3, 0.) * .55);`)
+        diffuseColor.rgb = ground * mix(1., .46, wet) * exp(min(vWp.y + .3 - uTide, 0.) * .55);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.95, .55, wet);')
       .replace('#include <fog_fragment>', underwater('vWp'))
       .replace('#include <normal_fragment_maps>', `
@@ -297,6 +298,7 @@ function makePier(o: Extract<ObstacleConfig, { kind: 'box' }>): THREE.Group {
   return pier;
 }
 
+/** `ease` is how much it follows the waves. Something aground does not follow the tide either. */
 interface Floater { object: THREE.Object3D; x: number; z: number; y: number; ease: number; heading: number; pitch: number; roll: number }
 
 /** Islands, structures and everything that floats. Looks only: collisions come from the core's map data. */
@@ -478,7 +480,8 @@ export class Harbour {
       const sx = (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;
       const sz = (this.world.seaHeightAt(f.x, f.z + e, time) - h) / e;
       const s = Math.sin(f.heading), c = Math.cos(f.heading);
-      f.object.position.set(f.x, f.y + h * f.ease, f.z);
+      const { level } = this.world.sea(time);
+      f.object.position.set(f.x, f.y + (f.ease < 0.1 ? 0 : level) + (h - level) * f.ease, f.z);
       f.object.rotation.set(f.pitch - (sx * s + sz * c) * f.ease, f.heading, f.roll + (sx * c - sz * s) * f.ease);
     }
   }

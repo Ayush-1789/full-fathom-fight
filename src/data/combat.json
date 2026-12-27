@@ -8,7 +8,11 @@
   "surfacing": { "damage": 10, "reach": 1.8, "shove": 11, "lift": 5 },
   "torpedo": { "damage": 45, "speed": 38, "range": 130, "hitRadius": 0.9, "minDepth": 1, "jumpHeight": 1.4, "shove": 9, "lift": 5 },
   "mines": { "damage": 35, "count": 3, "behind": 6, "spacing": 5, "armTime": 0.8, "life": 45, "trigger": 1.4, "blast": 4.5, "shotRadius": 1.1, "jumpHeight": 1.4, "shove": 8, "lift": 6 },
-  "crates": { "returnTime": 8, "reach": 2.4, "items": ["torpedo", "mines"] },
+  "harpoon": { "damage": 10, "range": 30, "speed": 80, "hitRadius": 0.8, "aimAngle": 16, "pull": 46, "topPull": 17, "hold": 2.5, "release": 7 },
+  "shield": { "time": 4 },
+  "shockwave": { "damage": 15, "radius": 14, "shove": 20, "lift": 7 },
+  "mortar": { "damage": 40, "radius": 8, "delay": 1.5, "range": 75, "blind": 45, "aimAngle": 25, "shove": 10, "lift": 7 },
+  "crates": { "returnTime": 8, "reach": 2.4, "items": ["torpedo", "mines", "harpoon", "shield", "shockwave", "mortar"] },
   "respawn": { "delay": 3, "protection": 2 },
   "creditTime": 8
 }

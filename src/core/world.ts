@@ -1,10 +1,11 @@
 import { launch, stepDriving, stepHeight, type SeaSample } from './boat';
 import { stepCollisions } from './collide';
-import { makeCrates, safestSpawn, stepCrates, stepProjectiles, stepRams, stepWeapons, surfaceStrike } from './combat';
+import { hurt, makeCrates, safestSpawn, shove, stepCrates, stepItems, stepProjectiles, stepRams, stepWeapons, surfaceStrike } from './combat';
+import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './match';
 import { isUnder, stepDive } from './dive';
 import { waterDepth } from './terrain';
 import { wavePhases, waveHeight } from './waves';
-import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Mine, type Shot, type Torpedo } from './types';
+import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo } from './types';
 
 export const STEPS_PER_SECOND = 30;
 export const STEP = 1 / STEPS_PER_SECOND;
@@ -17,25 +18,75 @@ export class World {
   torpedoes: Torpedo[] = [];
   mines: Mine[] = [];
   crates: Crate[];
+  harpoons: Harpoon[] = [];
+  tethers: Tether[] = [];
+  strikes: Strike[] = [];
   nextId = 1;
   tick = 0;
+  /** True while a match with a timer runs. Free play has no tide, sea events or end. */
+  timed = false;
+  /** The match has ended. Boats drift and nothing hurts any more. */
+  over = false;
+  /** Counts matches, so a rematch gets a different sea event. */
+  round = 0;
+  plan: SeaPlan;
+  private startTick = 0;
+  private seaAt = -1;
+  private seaNow: SeaState = CALM;
 
   constructor(readonly config: GameConfig, readonly seed: number) {
     this.phases = wavePhases(config.sea, seed);
+    this.plan = planSea(config.match, seed, 0);
     this.crates = makeCrates(this);
   }
 
-  /** The match clock, in seconds. */
+  /** Seconds since the bay was made. Waves follow this clock. */
   get time(): number {
     return this.tick * STEP;
   }
 
-  depthAt(x: number, z: number): number {
-    return waterDepth(this.config.map, x, z);
+  /** Seconds since this match started. */
+  get matchTime(): number {
+    return (this.tick - this.startTick) * STEP;
+  }
+
+  get timeLeft(): number {
+    return Math.max(0, this.config.match.length - this.matchTime);
+  }
+
+  /** Clears the water and starts the clock. */
+  startMatch(): void {
+    this.clear();
+    this.timed = true;
+    this.round++;
+    this.plan = planSea(this.config.match, this.seed, this.round);
+  }
+
+  /** Tide, whirlpool and giant wave at a moment. */
+  sea(time = this.time): SeaState {
+    if (!this.timed) return CALM;
+    if (time !== this.seaAt) {
+      const { match, map } = this.config;
+      this.seaAt = time;
+      this.seaNow = seaState(match, this.plan, map.whirlpool, map.radius, time - this.startTick * STEP);
+    }
+    return this.seaNow;
+  }
+
+  /** Depth of the water, which gets less when the tide falls. */
+  depthAt(x: number, z: number, time = this.time): number {
+    return waterDepth(this.config.map, x, z) + this.sea(time).level;
+  }
+
+  /** Height of the ground or seabed. It never moves. */
+  groundAt(x: number, z: number): number {
+    return -waterDepth(this.config.map, x, z);
   }
 
   seaHeightAt(x: number, z: number, time = this.time): number {
-    return waveHeight(this.config.sea, this.phases, this.depthAt(x, z), x, z, time);
+    const s = this.sea(time);
+    const extra = s.whirl > 0 || s.giant > 0 ? eventHeight(this.config.match, s, x, z) : 0;
+    return s.level + waveHeight(this.config.sea, this.phases, waterDepth(this.config.map, x, z) + s.level, x, z, time, extra);
   }
 
   /** Adds a boat, or puts an existing one back as new. */
@@ -48,7 +99,7 @@ export class World {
       divePhase: 'surface', phaseTime: 0, underTime: 0, underDistance: 0, submerge: 0,
       diveCooldown: 0, diveArmed: true, diveHeld: false,
       health: this.config.boats[type].health, sunk: false, respawnIn: 0, safeFor: 0, reload: 0,
-      item: null, itemHeld: false, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0,
+      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0,
     };
     boat.y = this.rideHeight(boat);
     const i = this.boats.findIndex((b) => b.id === id);
@@ -62,8 +113,14 @@ export class World {
     if (i >= 0) this.boats.splice(i, 1);
   }
 
-  /** Clears the water for a new fight. The match clock keeps running. */
+  /** Clears the water for a new fight without a timer. */
   clear(): void {
+    this.timed = this.over = false;
+    this.startTick = this.tick;
+    this.seaAt = -1;
+    this.harpoons = [];
+    this.tethers = [];
+    this.strikes = [];
     this.boats.length = 0;
     this.shots = [];
     this.torpedoes = [];
@@ -84,6 +141,7 @@ export class World {
     const events: GameEvent[] = [];
     const { boats, dive, handling, map } = this.config;
     this.tick++;
+    if (this.timed) this.stepClock(events);
 
     for (const b of [...this.boats]) {
       if (b.sunk) {
@@ -91,16 +149,17 @@ export class World {
         if (b.respawnIn <= 1e-6) this.respawn(b, events);
         continue;
       }
-      const input = inputs.get(b.id) ?? IDLE_INPUT;
+      const input = this.over ? IDLE_INPUT : inputs.get(b.id) ?? IDLE_INPUT;
       const stats = boats[b.type];
       const wasUnder = isUnder(b);
 
       stepDive(b, input, dive, stats.maxDiveTime, this.depthAt(b.x, b.z), STEP, events);
       stepDriving(b, input, stats, handling, dive, this.sampleSea(b.x, b.z), STEP, events);
+      if (this.timed) this.stepSea(b, events);
       b.x += b.vx * STEP;
       b.z += b.vz * STEP;
       if (isUnder(b)) b.underDistance += Math.hypot(b.vx, b.vz) * STEP;
-      stepCollisions(b, map, handling, STEP, events);
+      stepCollisions(b, map, handling, STEP, events, this.sea().level);
 
       if (wasUnder && !isUnder(b)) {
         launch(b, dive.breachSpeed, events);
@@ -109,10 +168,62 @@ export class World {
       stepHeight(b, this.rideHeight(b), handling, STEP, events);
       stepWeapons(this, b, input, STEP, events);
     }
+    stepItems(this, STEP, events);
     stepRams(this, events);
     stepProjectiles(this, STEP, events);
     stepCrates(this, STEP, events);
     return events;
+  }
+
+  /** Announces what the clock brings, and ends the match. */
+  private stepClock(events: GameEvent[]): void {
+    const { event, tide, rush, length } = this.config.match;
+    const now = this.matchTime, { kind, angle } = this.plan;
+    const { whirlpool: at } = this.config.map;
+    const passes = (t: number) => now >= t - 1e-6 && now - STEP < t - 1e-6;
+    const world = { boat: -1, x: at.x, z: at.z };
+    if (passes(event.warnAt)) events.push({ ...world, type: 'seaWarning', kind, angle });
+    if (passes(event.from)) {
+      for (const b of this.boats) b.waved = false;
+      events.push({ ...world, type: 'seaStart', kind });
+    }
+    if (passes(event.to)) events.push({ ...world, type: 'seaEnd', kind });
+    if (passes(tide.from)) events.push({ ...world, type: 'tideFalling' });
+    if (passes(rush.at)) events.push({ ...world, type: 'rush' });
+    if (!this.over && passes(length)) {
+      this.over = true;
+      events.push({ ...world, type: 'matchEnd' });
+    }
+  }
+
+  /** What the whirlpool and the giant wave do to a boat. */
+  private stepSea(b: BoatState, events: GameEvent[]): void {
+    const s = this.sea(), { whirlpool: w, wave } = this.config.match;
+    b.seaGrace = Math.max(0, b.seaGrace - STEP);
+    if (s.whirl > 0) {
+      const dx = s.whirlX - b.x, dz = s.whirlZ - b.z, d = Math.max(0.5, Math.hypot(dx, dz));
+      if (d < w.radius && !b.airborne) {
+        const near = (1 - d / w.radius) ** 0.7 * s.whirl * (b.boostTime > 0 ? w.boostGrip : 1);
+        // Round and round, and slowly in. Going with the turn makes a boat faster.
+        const pull = d > 2 ? w.pull * near : 0;
+        b.vx += ((dx / d) * pull + (dz / d) * w.swirl * near) * STEP;
+        b.vz += ((dz / d) * pull - (dx / d) * w.swirl * near) * STEP;
+        if (d < w.core && s.whirl > 0.5 && b.seaGrace <= 0) {
+          b.seaGrace = w.every;
+          hurt(this, b, w.damage, -1, 'whirlpool', events);
+        }
+      }
+    }
+    if (s.giant > 0.5 && !b.waved && !isUnder(b)) {
+      const ahead = b.x * s.dirX + b.z * s.dirZ - s.front;
+      if (ahead < -wave.length || ahead > wave.length * 0.9 || bandAt(this.config.match, s, b.x, b.z) < 0.4 || this.depthAt(b.x, b.z) < 2) return;
+      b.waved = true;
+      const lined = Math.abs(Math.sin(b.heading) * s.dirX + Math.cos(b.heading) * s.dirZ);
+      if (lined >= wave.face || b.airborne) return;
+      shove(b, b.x - s.dirX, b.z - s.dirZ, wave.shove, wave.lift, this.config.boats[b.type].mass, events);
+      events.push({ boat: b.id, x: b.x, z: b.z, type: 'thrown' });
+      hurt(this, b, wave.damage, -1, 'wave', events);
+    }
   }
 
   /** Averages the sea along the hull, so small ripples do not throw the boat around. */

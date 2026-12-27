@@ -54,6 +54,8 @@ export interface HandlingConfig {
   launchMinSpeed: number;
   launchMinRise: number;
   launchPop: number;
+  /** Fastest rise off any wave. */
+  launchMax: number;
   /** Seconds on the water needed between launches. */
   launchRest: number;
   /** The hull rides the average sea height over this distance to bow and stern. */
@@ -100,7 +102,7 @@ export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: bool
   | { kind: 'box'; hx: number; hz: number; rot: number }
 );
 
-export type ItemType = 'torpedo' | 'mines';
+export type ItemType = 'torpedo' | 'mines' | 'harpoon' | 'shield' | 'shockwave' | 'mortar';
 
 export interface CombatConfig {
   cannon: {
@@ -117,10 +119,55 @@ export interface CombatConfig {
     damage: number; count: number; behind: number; spacing: number; armTime: number; life: number;
     trigger: number; blast: number; shotRadius: number; jumpHeight: number; shove: number; lift: number;
   };
+  /** Hooks an enemy and pulls it in. `hold` is how long the rope lasts, `release` the distance where it lets go. */
+  harpoon: { damage: number; range: number; speed: number; hitRadius: number; aimAngle: number; pull: number; topPull: number; hold: number; release: number };
+  shield: { time: number };
+  shockwave: { damage: number; radius: number; shove: number; lift: number };
+  /** Lands after `delay` seconds. With nobody in front it lands `blind` metres ahead. */
+  mortar: { damage: number; radius: number; delay: number; range: number; blind: number; aimAngle: number; shove: number; lift: number };
   crates: { returnTime: number; reach: number; items: ItemType[] };
   respawn: { delay: number; protection: number };
   /** Seconds in which the last attacker still gets the sink. */
   creditTime: number;
+}
+
+export type SeaEventKind = 'whirlpool' | 'wave';
+
+/** Everything that depends on the match clock. Times are seconds from the start. */
+export interface MatchConfig {
+  length: number;
+  tide: { from: number; to: number; drop: number };
+  event: { warnAt: number; from: number; to: number; kinds: SeaEventKind[] };
+  whirlpool: {
+    radius: number; core: number; pull: number; swirl: number; dip: number; ramp: number;
+    /** Damage every so many seconds in the core. */
+    damage: number; every: number;
+    /** How much of the pull is left while boosting. */
+    boostGrip: number;
+  };
+  wave: {
+    height: number; length: number; band: number; shove: number; lift: number; damage: number;
+    /** How well a boat must line up with the wave to ride it. 1 is straight at it or away from it. */
+    face: number;
+  };
+  rush: { at: number; crateFactor: number };
+}
+
+/** The sea at one moment, beyond the normal waves. */
+export interface SeaState {
+  level: number;
+  /** Strength of the whirlpool, 0 to 1. */
+  whirl: number;
+  whirlX: number;
+  whirlZ: number;
+  /** Strength of the giant wave, 0 to 1. Its crest is `front` metres along the direction it travels. */
+  giant: number;
+  dirX: number;
+  dirZ: number;
+  front: number;
+  offset: number;
+  /** 1 from the warning until the event is over. */
+  marked: number;
 }
 
 export interface MapConfig {
@@ -129,6 +176,8 @@ export interface MapConfig {
   boundaryPush: number;
   deepDepth: number;
   spawn: { x: number; z: number; heading: number };
+  /** Where the whirlpool opens. */
+  whirlpool: { x: number; z: number };
   /** Places to come back after sinking. Empty means `spawn`. */
   spawns: { x: number; z: number }[];
   crates: { x: number; z: number }[];
@@ -142,6 +191,7 @@ export interface GameConfig {
   handling: HandlingConfig;
   sea: SeaConfig;
   combat: CombatConfig;
+  match: MatchConfig;
   map: MapConfig;
 }
 
@@ -207,6 +257,12 @@ export interface BoatState {
   reload: number;
   item: ItemType | null;
   itemHeld: boolean;
+  /** Seconds of shield left. */
+  shield: number;
+  /** The giant wave has already met this boat. */
+  waved: boolean;
+  /** Seconds until the whirlpool can hurt again. */
+  seaGrace: number;
   /** The last enemy that did damage, or -1, and how long ago. */
   lastHitBy: number;
   lastHitAge: number;
@@ -219,12 +275,17 @@ export interface BoatState {
 export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number }
 export interface Torpedo { id: number; by: number; x: number; z: number; heading: number; left: number }
 export interface Mine { id: number; by: number; x: number; z: number; age: number }
+export interface Harpoon { id: number; by: number; x: number; y: number; z: number; heading: number; left: number }
+/** A rope between two boats. */
+export interface Tether { by: number; to: number; left: number }
+/** A mortar shell on its way down. */
+export interface Strike { id: number; by: number; x: number; z: number; left: number }
 export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number }
 
 /** What did the damage. */
-export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine';
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave';
 
-export type SurfaceReason = 'released' | 'timeUp' | 'shallow';
+export type SurfaceReason = 'released' | 'timeUp' | 'shallow' | 'shockwave';
 export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';
 
 export type GameEvent = { boat: number; x: number; z: number } & (
@@ -252,5 +313,19 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'crateBack'; crate: number }
   | { type: 'torpedoFire'; heading: number }
   | { type: 'mineDrop' }
-  | { type: 'explode'; kind: 'torpedo' | 'mine' }
+  | { type: 'explode'; kind: 'torpedo' | 'mine' | 'mortar' }
+  | { type: 'harpoonFire'; heading: number }
+  | { type: 'harpoonHit'; by: number }
+  | { type: 'harpoonSnap'; by: number }
+  | { type: 'shieldUp' }
+  | { type: 'shockwave' }
+  | { type: 'mortarFire'; toX: number; toZ: number }
+  | { type: 'thrown' }
+  // The match itself. `boat` is -1.
+  | { type: 'seaWarning'; kind: SeaEventKind; angle: number }
+  | { type: 'seaStart'; kind: SeaEventKind }
+  | { type: 'seaEnd'; kind: SeaEventKind }
+  | { type: 'tideFalling' }
+  | { type: 'rush' }
+  | { type: 'matchEnd' }
 );
