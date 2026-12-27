@@ -12,8 +12,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <script type="module" crossorigin src="./assets/index-RO9fTd3C.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BsBy81ub.css">
+    <script type="module" crossorigin src="./assets/index-CQ424U7x.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BQqBUoBb.css">
   </head>
   <body data-mode="loading">
     <div id="game"></div>
@@ -28,6 +28,7 @@
       <div id="arrows"></div>
       <div id="aim"><i></i></div>
       <div id="hit-mark"><i></i></div>
+      <div id="clock"><b id="team-0" hidden></b><b id="clock-time">3:00</b><b id="team-1" hidden></b><div id="zone-chips"></div><span id="clock-note"></span></div>
       <div id="score"><div id="tally"></div><div id="feed" role="log"></div></div>
       <div id="speed-box">
         <div id="hull"><span id="health">100</span><small>hull</small><div class="bar"><i id="health-late"></i><i id="health-bar"></i></div></div>
@@ -63,17 +64,18 @@
         <div class="bar"><i id="coach-bar"></i></div>
         <div class="buttons"><button id="coach-skip" class="quiet">Skip step</button><button id="coach-fight">Fight</button><button id="coach-menu" class="quiet">Main menu</button></div>
       </div>
+      <div id="radio"></div>
       <div id="toast" role="status"></div>
-      <div id="sunk"><div id="sunk-by"></div><div id="sunk-in"></div></div>
+      <div id="sunk"><div id="sunk-by"></div><div id="sunk-how"></div><div id="sunk-in"></div></div>
     </div>
 
     <section id="title" class="screen">
       <h1>Full Fathom Fight</h1>
-      <p class="tag">Eight boats, one bay</p>
+      <p class="tag">Eight boats, one bay, three minutes</p>
       <dl class="keys">
         <dt data-keys="ahead left back right"></dt><dd>Drive</dd>
         <dt data-keys="fire"></dt><dd>Hold to fire the bow cannon</dd>
-        <dt data-keys="item"></dt><dd>Use a torpedo or mines from a crate</dd>
+        <dt data-keys="item"></dt><dd>Use the weapon you got from a crate</dd>
         <dt data-keys="drift"></dt><dd>Hold in a turn to drift, release to boost</dd>
         <dt data-keys="dive"></dt><dd>Hold to dive under fire, release to surface under someone</dd>
       </dl>
@@ -82,7 +84,26 @@
         <button id="learn" class="quiet">Tutorial</button>
         <button id="title-controls" class="quiet">Controls</button>
       </div>
-      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span data-keys="newFight">New fight</span><span data-keys="mute">Mute</span><span><kbd>Esc</kbd>Pause</span></p>
+      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span data-keys="newFight">New match</span><span data-keys="mute">Mute</span><span><kbd>Esc</kbd>Pause</span></p>
+    </section>
+
+    <section id="setup" class="screen">
+      <h2>New match</h2>
+      <div id="modes" class="choices" role="group" aria-label="Kind of match"></div>
+      <p id="mode-line"></p>
+      <div class="pair"><div id="maps" class="choices" role="group" aria-label="Map"></div><div id="weathers" class="choices" role="group" aria-label="Weather"></div></div>
+      <p id="map-line"></p>
+      <div id="boats" class="choices" role="group" aria-label="Boat"></div>
+      <p id="boat-line"></p>
+      <div id="boat-stats"></div>
+      <div class="buttons"><button id="start">Start match</button><button id="setup-back" class="quiet">Back</button></div>
+    </section>
+
+    <section id="over" class="screen panel">
+      <h2 id="over-title"></h2>
+      <p id="over-line"></p>
+      <table><thead><tr><th></th><th>Captain</th><th>Boat</th><th class="num">Sunk</th><th class="num">Lost</th></tr></thead><tbody id="over-rows"></tbody></table>
+      <div class="buttons"><button id="rematch">Rematch</button><button id="over-boat" class="quiet">Change match</button><button id="over-menu" class="quiet">Main menu</button></div>
     </section>
 
     <section id="controls" class="screen panel">
@@ -103,11 +124,13 @@
       <h2>Paused</h2>
       <label>Music <input type="range" id="music-volume" min="0" max="1" step="0.05" /></label>
       <label>Sound effects <input type="range" id="effects-volume" min="0" max="1" step="0.05" /></label>
+      <label>Radio voices <input type="range" id="voices-volume" min="0" max="1" step="0.05" /></label>
       <label>Less camera shake <input type="checkbox" id="calm-camera" /></label>
+      <label id="vibration-row">Vibration <input type="checkbox" id="vibration" /></label>
       <button id="resume">Keep going</button>
       <div class="pair">
         <button id="pause-controls" class="quiet">Controls</button>
-        <button id="restart" class="quiet">New fight</button>
+        <button id="restart" class="quiet">New match</button>
         <button id="pause-learn" class="quiet">Tutorial</button>
         <button id="menu" class="quiet">Main menu</button>
       </div>
