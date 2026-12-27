@@ -5,5 +5,6 @@
   "whirlpool": { "radius": 42, "core": 6, "pull": 19, "swirl": 13, "dip": 6.5, "ramp": 3, "damage": 9, "every": 0.5, "boostGrip": 0.15 },
   "wave": { "height": 5.6, "length": 8, "band": 62, "shove": 17, "lift": 7, "damage": 12, "face": 0.62 },
   "rush": { "at": 150, "crateFactor": 2 },
-  "zones": { "captureTime": 4, "helper": 0.5, "pointEvery": 2 }
+  "zones": { "captureTime": 4, "helper": 0.5, "pointEvery": 2 },
+  "storm": { "waves": 1.35, "sight": 62, "beamTurn": 0.55, "beamWidth": 0.17, "beamReach": 135 }
 }

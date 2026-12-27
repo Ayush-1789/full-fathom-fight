@@ -7,8 +7,11 @@ import combat from './combat.json';
 import match from './match.json';
 import bots from './bots.json';
 import roster from './roster.json';
-import practiceBay from './map-practice-bay.json';
-import type { BoatType, GameConfig, ItemType } from '../core/types';
+import breaks from './breaks.json';
+import harbour from './map-harbour.json';
+import ice from './map-ice.json';
+import oil from './map-oil.json';
+import type { BoatType, GameConfig, ItemType, MapConfig } from '../core/types';
 
 export type BotStyleName = keyof typeof bots.styles;
 
@@ -46,7 +49,10 @@ export interface Captain {
 export const ROSTER = roster as readonly Captain[];
 export const TEAMS = [{ name: 'Blue', color: '#2f8fe0' }, { name: 'Red', color: '#d5392f' }] as const;
 
+export const MAPS = { harbour, ice, oil } as Record<MapId, MapConfig>;
+export type MapId = 'harbour' | 'ice' | 'oil';
+
 /** A fresh copy, so live tuning never changes the originals. */
-export function loadGameConfig(): GameConfig {
-  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, match, map: practiceBay })) as GameConfig;
+export function loadGameConfig(map: MapId = 'harbour'): GameConfig {
+  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, match, breaks, fire: { damage: 5, every: 0.5 }, map: MAPS[map] })) as GameConfig;
 }

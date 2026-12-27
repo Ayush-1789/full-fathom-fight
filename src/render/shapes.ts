@@ -92,6 +92,15 @@ export class Builder<M extends string> {
     return this.add(material, new THREE.CylinderGeometry(endRadius, radius, length, sides), place, true);
   }
 
+  /** A round bar between two points. */
+  strut(material: M, from: V3, to: V3, radius: number, sides = 8): this {
+    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), way = b.clone().sub(a);
+    const g = new THREE.CylinderGeometry(radius, radius, way.length(), sides)
+      .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.clone().normalize()))
+      .translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    return this.add(material, g, {}, true);
+  }
+
   build(materials: Record<M, THREE.Material>): THREE.Group {
     const group = new THREE.Group();
     for (const [name, list] of this.parts) {

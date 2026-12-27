@@ -1,6 +1,6 @@
-import type { BoatType, GameConfig, MatchMode } from '../core/types';
+import type { BoatType, GameConfig, MatchMode, Weather } from '../core/types';
 import type { World } from '../core/world';
-import { ROSTER, TEAMS } from '../data';
+import { ROSTER, TEAMS, type MapId } from '../data';
 import { colorOf, nameOf } from './names';
 
 const get = (id: string) => document.getElementById(id)!;
@@ -17,6 +17,16 @@ export const MODES: Record<MatchMode, { name: string; line: string; goal: string
   zones: { name: 'Capture', line: 'Four against four. Hold the marked zones to score.', goal: 'Your team is blue. Sail into the rings to take them' },
 };
 
+export const PLACES: Record<MapId, { name: string; line: string }> = {
+  harbour: { name: 'Harbour', line: 'Pier, fort and a stranded freighter.' },
+  ice: { name: 'Ice bay', line: 'Ram the floes at speed to break through.' },
+  oil: { name: 'Oil field', line: 'Shoot fuel barges and rigs. Then get clear.' },
+};
+export const WEATHERS: Record<Weather, { name: string; line: string }> = {
+  day: { name: 'Day', line: '' },
+  storm: { name: 'Night storm', line: 'Big waves. The searchlight shows hidden boats.' },
+};
+
 const make = (tag: string, className: string, text = '') => {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -24,19 +34,23 @@ const make = (tag: string, className: string, text = '') => {
   return e;
 };
 
-interface Choice { boat: BoatType; mode: MatchMode }
+interface Choice { boat: BoatType; mode: MatchMode; map: MapId; weather: Weather }
 
 /** The screen before a match: how to fight and in which boat. The boat itself shows behind it. */
 export class Setup {
-  readonly choice: Choice = { boat: 'balanced', mode: 'solo' };
+  readonly choice: Choice = { boat: 'balanced', mode: 'solo', map: 'harbour', weather: 'day' };
 
   constructor(private readonly config: GameConfig, private readonly onChange: (choice: Choice) => void) {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Choice>;
       if (saved.boat && saved.boat in BOATS) this.choice.boat = saved.boat;
       if (saved.mode && saved.mode in MODES) this.choice.mode = saved.mode;
+      if (saved.map && saved.map in PLACES) this.choice.map = saved.map;
+      if (saved.weather && saved.weather in WEATHERS) this.choice.weather = saved.weather;
     } catch { /* The defaults are fine. */ }
     this.row('modes', 'mode', MODES);
+    this.row('maps', 'map', PLACES);
+    this.row('weathers', 'weather', WEATHERS);
     this.row('boats', 'boat', BOATS);
     for (const [label] of STATS) {
       const bar = make('div', 'bar');
@@ -61,11 +75,12 @@ export class Setup {
   }
 
   private show(): void {
-    const { boat, mode } = this.choice, { boats } = this.config;
-    for (const [id, value] of [['modes', mode], ['boats', boat]] as const) {
+    const { boat, mode, map, weather } = this.choice, { boats } = this.config;
+    for (const [id, value] of [['modes', mode], ['maps', map], ['weathers', weather], ['boats', boat]] as const) {
       for (const b of get(id).children as unknown as HTMLElement[]) b.setAttribute('aria-pressed', String(b.dataset.value === value));
     }
     get('mode-line').textContent = MODES[mode].line;
+    get('map-line').textContent = `${PLACES[map].line} ${WEATHERS[weather].line}`;
     get('boat-line').textContent = BOATS[boat].line;
     const fills = get('boat-stats').querySelectorAll<HTMLElement>('i');
     STATS.forEach(([, k], i) => {

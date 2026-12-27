@@ -18,3 +18,6 @@ export function seededRandom(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/** The same angle between -PI and PI. */
+export const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));

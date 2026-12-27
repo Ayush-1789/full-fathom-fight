@@ -43,9 +43,17 @@ function obstaclePush(o: ObstacleConfig, x: number, z: number, r: number): Push 
   return { nx: nx * c + nz * s, nz: -nx * s + nz * c, depth };
 }
 
+/** Whether a circle touches an obstacle. */
+export const touches = (o: ObstacleConfig, x: number, z: number, r: number) => obstaclePush(o, x, z, r) !== null;
+
 /** Is this point inside something solid? Shots pass between the legs of a pier, torpedoes and divers pass under it. */
 export function hitsObstacle(map: MapConfig, x: number, z: number, r: number, who: 'boats' | 'divers' | 'shots'): boolean {
-  return map.obstacles.some((o) => !(who === 'shots' ? o.shotsPass : who === 'divers' && o.diveUnder) && obstaclePush(o, x, z, Math.max(r, 0.01)) !== null);
+  return obstacleAt(map, x, z, r, who) !== undefined;
+}
+
+/** What a boat, diver or shot runs into at a point. */
+export function obstacleAt(map: MapConfig, x: number, z: number, r: number, who: 'boats' | 'divers' | 'shots'): ObstacleConfig | undefined {
+  return map.obstacles.find((o) => !(who === 'shots' ? o.shotsPass : who === 'divers' && o.diveUnder) && obstaclePush(o, x, z, Math.max(r, 0.01)) !== null);
 }
 
 /** Distance from a point to the centre line of a hull. */

@@ -15,7 +15,7 @@ import type { Frame } from '../session/localSession';
 const KNOTS = 1.944;
 const RING = 2 * Math.PI * 42;
 const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar' };
-const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave' };
+const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil' };
 const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const make = (className: string, parent: HTMLElement) => {
   const e = document.createElement('div');
@@ -69,6 +69,7 @@ export class Hud {
   private shownClock = '';
   /** When the dive started, to notice a tap that was too short to stay under. */
   private divedAt = 0;
+  private rigAt = -9;
   /** Set in touch mode, where a short tap on Dive is a common mistake. */
   tapHint = () => false;
 
@@ -82,6 +83,7 @@ export class Hud {
     for (const h of this.hurts) h.el.remove();
     this.hurts.length = 0;
     this.late = 1;
+    this.rigAt = -9;
     this.toast.classList.remove('show');
     this.sunkBy.textContent = '';
   }
@@ -110,7 +112,11 @@ export class Hud {
     if (e.type === 'streakEnd' && e.by === this.me) this.say(`Ended ${nameOf(e.boat)}'s streak of ${e.count}`, 1.8);
     if (e.type === 'rush') this.say('Final rush. Crates return twice as fast', 2.6);
     if (e.type === 'harpoonHit' && e.by === this.me) this.say(`Hooked ${nameOf(e.boat)}`);
+    if (e.type === 'fuse' && this.world.boats.some((b) => b.id === this.me && Math.hypot(b.x - e.x, b.z - e.z) < 60)) this.say('The rig is about to blow. Get clear', 2.2);
     if (e.boat !== this.me) return;
+    if (e.type === 'break' && e.kind === 'rig') this.rigAt = this.world.time;
+    // A rig takes the barges beside it along. The rig is the news then.
+    if (e.type === 'break' && !(e.kind === 'barge' && this.world.time - this.rigAt < 1)) this.say(e.kind === 'floe' ? 'Through the ice' : e.kind === 'barge' ? 'Fuel barge blown up' : 'You blew up the rig', 1.4);
     if (e.type === 'harpoonHit') this.say('Hooked. Boost or dive to break free', 2);
     if (e.type === 'streak') this.say(streakName(e.count), 1.8);
     if (e.type === 'thrown') this.say('Thrown by the wave');
@@ -284,7 +290,9 @@ export class Hud {
       }
       const d = Math.hypot(o.x - b.x, o.z - b.z);
       // Nothing may give a diver away except bubbles and the foam ring.
-      const p = o.sunk || isUnder(o) || d > 130 || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
+      // In a storm the dark hides far boats, and the searchlight shows even divers.
+      const lit = this.world.lit(o, frame.time);
+      const p = o.sunk || (isUnder(o) && !lit) || d > 130 || (o.team !== b.team && this.world.dark(b, o, frame.time)) || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
       l.box.hidden = !p;
       if (!p) continue;
       l.box.style.setProperty('--c', colorOf(this.world, o.id));

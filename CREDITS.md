@@ -47,4 +47,4 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 
 ## Made in code for this game
 
-The gunboats, torpedoes, mines, crates, item pictures, freighter, wreck, lighthouse, fort and pier, the water and foam, the islands and hills, spray, sparks, fire and smoke, glow and colour grading, the app icon, the touch buttons, and the engine, boost, sonar, tutorial, horn, harpoon, shield, shockwave, sea roar and torpedo alarm sounds.
+The gunboats, torpedoes, mines, crates, item pictures, freighter, wreck, lighthouse, fort and pier, the icebergs, floes, research station and icebreaker, the oil rigs, barges, storage tanks and tanker, rain and lightning, the water and foam, the islands and hills, spray, sparks, fire and smoke, glow and colour grading, the app icon, the touch buttons, and the engine, boost, sonar, tutorial, horn, harpoon, shield, shockwave, sea roar, rain, thunder, rig alarm, streak, zone and torpedo alarm sounds.

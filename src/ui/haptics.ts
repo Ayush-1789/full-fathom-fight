@@ -28,13 +28,16 @@ export class Haptics {
     navigator.vibrate(pattern);
   }
 
-  onEvent(e: GameEvent): void {
+  /** `gap` is how far away it happened. */
+  onEvent(e: GameEvent, gap = 0): void {
+    if (e.type === 'break' && e.kind === 'rig' && gap < 80) this.buzz(4, [160, 60, 110]);
+    if (e.type === 'break' && e.kind === 'floe' && e.boat === this.me && gap < 12) this.buzz(2, [45]);
     if (e.type === 'ram' && e.other === this.me && e.impact > 8) this.buzz(4, [130, 40, 90]);
     if (e.boat !== this.me) return;
     switch (e.type) {
       case 'hit':
         if (e.by === this.me) break;
-        if (e.cause === 'torpedo' || e.cause === 'mortar') this.buzz(5, [190, 50, 130]);
+        if (e.cause === 'torpedo' || e.cause === 'mortar' || e.cause === 'blast') this.buzz(5, [190, 50, 130]);
         else if (e.cause === 'ram' || e.cause === 'surfacing' || e.cause === 'wave') this.buzz(4, [130, 40, 90]);
         else if (e.cause === 'mine') this.buzz(3, [75]);
         else if (e.cause === 'shockwave') this.buzz(3, [90]);

@@ -14,6 +14,8 @@ const SHADOWS = 4;
 const MARKS = 6;
 /** Circles of the zones that teams fight over. */
 const ZONES = 3;
+/** Patches of burning oil that light up the water. */
+const FIRES = 6;
 
 export interface Shadow { x: number; z: number; heading: number; strength: number; size: number }
 
@@ -112,7 +114,7 @@ function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
       const depth = waterDepth(map, x, z);
       let shore = 60;
       for (const ob of map.obstacles) {
-        if (ob.id === 'pier') continue;
+        if (ob.id === 'pier' || ob.breaks) continue;
         const dx = x - ob.x, dz = z - ob.z;
         let d: number;
         if (ob.kind === 'circle') d = Math.hypot(dx, dz) - ob.r * 0.85;
@@ -163,6 +165,8 @@ function makeGrid(n: number): THREE.BufferGeometry {
 export class Water {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly grids: Record<'high' | 'low', THREE.BufferGeometry>;
+  /** Seabed of every map seen so far. */
+  private readonly depths = new Map<string, THREE.DataTexture>();
   private readonly rings: THREE.Vector4[] = Array.from({ length: MAX_RINGS }, () => new THREE.Vector4());
   private ringCount = 0;
 
@@ -173,13 +177,13 @@ export class Water {
       transparent: true,
       // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 400,
-      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS, ZONES },
+      defines: { FIRES, WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS, ZONES },
       uniforms: {
         uTime: { value: 0 },
         uWaveA: { value: sea.waves.map(() => new THREE.Vector4()) },
         uWaveB: { value: sea.waves.map(() => new THREE.Vector2()) },
         uSea: { value: new THREE.Vector4() },
-        uDepth: { value: makeDepthTexture(map) },
+        uDepth: { value: null },
         uFoamMap: { value: makeFoamTexture() },
         uRipple: { value: makeRippleTexture() },
         uFoam: { value: null },
@@ -193,6 +197,9 @@ export class Water {
         uGiant: { value: new THREE.Vector4() }, uGiantB: { value: new THREE.Vector4() }, uPath: { value: 0 },
         uZones: { value: Array.from({ length: ZONES }, () => new THREE.Vector4()) }, uZoneOwner: { value: new Array<number>(ZONES).fill(0) },
         uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
+        // Searchlight: place, angle, strength, then half its width and its reach.
+        uBeam: { value: new THREE.Vector4() }, uBeamB: { value: new THREE.Vector2(0.17, 135) },
+        uFires: { value: Array.from({ length: FIRES }, () => new THREE.Vector4()) },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
       vertexShader: `
@@ -229,7 +236,7 @@ export class Water {
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
         uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
-        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR;
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam, uFires[FIRES]; uniform vec2 uBeamB;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
         vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
@@ -266,13 +273,32 @@ export class Water {
           body = mix(body, deep, smoothstep(3.5, 13., depth));
           float through = pow(max(dot(V, -normalize(vec3(uSunSky.x, 0., uSunSky.z))), 0.), 2.) * .6 + .4;
           body += vec3(.010, .105, .095) * smoothstep(.1, 1.9, vCrest) * through;
+          // How much light there is: day, lightning, the searchlight, and burning oil.
+          float light = 1.;
+          vec3 warm = vec3(0.);
+          if (uNight > 0.) {
+            light = mix(1., .16 + uFlash.w * .75, uNight);
+            vec2 lp = p - uBeam.xy; float ld = length(lp);
+            float off = abs(mod(atan(lp.x, lp.y) - uBeam.z + 1.5707963, 3.1415927) - 1.5707963);
+            warm += vec3(1., .86, .62) * uBeam.w * smoothstep(uBeamB.x * 1.25, uBeamB.x * .55, off) * smoothstep(uBeamB.y * 1.1, uBeamB.y * .55, ld) * smoothstep(2., 12., ld);
+          }
+          float burning = 0.;
+          for (int i = 0; i < FIRES; i++) {
+            vec4 f = uFires[i];
+            if (f.w <= 0.) continue;
+            float fd = length(p - f.xy) / f.z;
+            burning = max(burning, f.w * smoothstep(1.05, .75, fd + (soft - .5) * .5));
+            warm += vec3(1.5, .52, .12) * f.w * exp(-fd * fd * .55) * (.75 + .25 * sin(uTime * 11. + p.x)) * mix(.25, 1., uNight);
+          }
+          body *= light + warm * 1.7;
           vec3 col = mix(body, sky, mirror);
 
           // Sun glitter.
           vec3 H = normalize(uSunSky + V);
           float nh = max(dot(N, H), 0.);
           float glint = pow(nh, 420.) * 5. + pow(nh, 60.) * .16;
-          col += vec3(1., .62, .30) * glint * (1. - smoothstep(500., 1500., dist) * .6);
+          col += vec3(1., .62, .30) * glint * (1. - smoothstep(500., 1500., dist) * .6) * (1. - uNight);
+          col += warm * (pow(nv, 3.) * .02 + pow(max(1. - nv, 0.), 3.) * .10 * (.5 + soft));
 
           // Boat shadow, so jumps are easy to read.
           float shade = 1.;
@@ -317,9 +343,9 @@ export class Water {
           float mat = texture2D(uFoamMap, p / 9.5 + r * .02).r * .6 + texture2D(uFoamMap, p.yx / 3.7).r * .4;
           float foam = smoothstep(1. - cover, 1.42 - cover, mat) * smoothstep(0., .12, cover);
           // Milky water left behind under the foam.
-          col = mix(col, vec3(.10, .26, .28), clamp(cover * .55, 0., .42));
+          col = mix(col, vec3(.10, .26, .28) * (light + warm), clamp(cover * .55, 0., .42));
           float lit = .42 + .75 * max(dot(N, normalize(vec3(uSunSky.x, .55, uSunSky.z))), 0.);
-          vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade;
+          vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade * (light + warm);
           col = mix(col, white, clamp(foam, 0., 1.) * .94);
 
           col *= 1. - hole * .5 * (1. - foam);
@@ -331,6 +357,12 @@ export class Water {
             // Broken up by the water, like dye rather than paint.
             mark *= .35 + .65 * smoothstep(.25, .6, mat + soft * .3);
             col = mix(col, vec3(1., .42, .10), mark * uPath * .4 * smoothstep(260., 90., dist));
+          }
+          // Oil film: dark, shiny, with fire licking over it.
+          if (burning > 0.) {
+            float lick = texture2D(uFoamMap, p / 5.3 + vec2(uTime * .11, -uTime * .07)).r * texture2D(uFoamMap, p.yx / 8.1 - uTime * .05).r * 2.4;
+            col = mix(col, vec3(.012, .010, .009) + sky * .05, burning * .8);
+            col += vec3(3.4, .95, .16) * burning * smoothstep(.38, .95, lick);
           }
           for (int i = 0; i < ZONES; i++) {
             // A held zone has a full ring in the team colour. While it is being taken, the ring fills up around it.
@@ -364,7 +396,7 @@ export class Water {
           alpha = max(max(alpha, foam), mirror * .8);
           alpha = mix(.12, 1., alpha);
 
-          float haze = 1. - exp(-pow(dist / 900., 1.6));
+          float haze = 1. - exp(-pow(dist / uHaze, 1.6));
           vec3 far = skyColor(vec3(-V.x, .015, -V.z), 5.);
           col = mix(col, far, haze);
           gl_FragColor = vec4(col, max(alpha, haze));
@@ -374,6 +406,28 @@ export class Water {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
     this.syncSea(sea);
+    this.setMap(map);
+  }
+
+  /** Another map lies under the water. */
+  setMap(map: MapConfig): void {
+    let t = this.depths.get(map.id);
+    if (!t) this.depths.set(map.id, (t = makeDepthTexture(map)));
+    this.mesh.material.uniforms.uDepth!.value = t;
+  }
+
+  beam(x: number, z: number, angle: number, power: number, width: number, reach: number): void {
+    const u = this.mesh.material.uniforms;
+    u.uBeam!.value.set(x, z, angle, power);
+    u.uBeamB!.value.set(width, reach);
+  }
+
+  fires(list: readonly { x: number; z: number; radius: number; left: number }[]): void {
+    const u = this.mesh.material.uniforms.uFires!.value as THREE.Vector4[];
+    for (let i = 0; i < FIRES; i++) {
+      const f = list[i];
+      u[i]!.set(f?.x ?? 0, f?.z ?? 0, f?.radius ?? 1, f ? Math.min(1, f.left / 2.5) : 0);
+    }
   }
 
   setQuality(q: 'high' | 'low'): void {

@@ -14,6 +14,7 @@ const FLASH = [1.5, 1.5, 1.5] as const;
 const FIRE = [1, 1, 1] as const;
 const DARK = [0.045, 0.045, 0.05] as const;
 const GREY = [0.26, 0.27, 0.29] as const;
+const ICE = [0.72, 0.9, 1.02] as const;
 const rnd = (a = 1) => (Math.random() * 2 - 1) * a;
 
 /** A bit of foam pushed outwards by the hull. Many together make the V of a wake. */
@@ -31,6 +32,8 @@ export class Effects {
   private readonly rings: Ring[] = [];
   private readonly ripples: Ripple[] = [];
   private readonly trails = new Map<number, Trail>();
+  /** Later parts of a big explosion. */
+  private readonly later: { left: number; act: () => void }[] = [];
 
   constructor(private readonly world: World, private readonly foam: FoamField, private readonly water: Water) {}
 
@@ -38,7 +41,7 @@ export class Effects {
   reset(): void {
     this.particles.clear();
     this.trails.clear();
-    this.ripples.length = this.rings.length = 0;
+    this.ripples.length = this.rings.length = this.later.length = 0;
   }
 
   private flash(x: number, y: number, z: number, power: number): void {
@@ -99,6 +102,56 @@ export class Effects {
 
   private addRing(x: number, z: number, from: number, to: number, life: number, strength = 1): void {
     this.rings.push({ x, z, age: 0, life, from, to, strength });
+  }
+
+  /** Splinters of ice and a burst of water. */
+  private crack(x: number, z: number): void {
+    const y = this.world.seaHeightAt(x, z);
+    this.burst(x, z, 1.1, 7, 6);
+    this.addRing(x, z, 2, 9, 0.7, 0.9);
+    this.foam.stamp(x, z, 6, 0.6);
+    for (let i = 0; i < 46; i++) {
+      const a = Math.random() * 6.283, r = 4 + Math.random() * 11;
+      this.particles.spawn({ look: Look.Spray, x: x + Math.sin(a) * 3, y: y + 0.6, z: z + Math.cos(a) * 3, vx: Math.sin(a) * r, vy: 3 + Math.random() * 8, vz: Math.cos(a) * r, size: 0.12 + Math.random() * 0.3, life: 0.9 + Math.random() * 0.6, color: ICE, drag: 0.3, floor: y });
+    }
+  }
+
+  /** One great blast, then smaller ones run through the falling rig. */
+  private blowRig(x: number, z: number): void {
+    this.explosion(x, 9, z, 4.6);
+    this.burst(x, z, 3.4, 13, 15, 0, 0, 7);
+    this.addRing(x, z, 4, this.world.config.breaks.rig!.blast!.radius, 0.9);
+    this.addRing(x, z, 2, 18, 1.2, 0.8);
+    this.foam.stamp(x, z, 12, 0.8);
+    this.flash(x, 14, z, 7000);
+    for (let i = 0; i < 9; i++) {
+      this.later.push({ left: 0.16 + i * 0.27 + Math.random() * 0.2, act: () => {
+        const px = x + rnd(8), pz = z + rnd(8), y = Math.max(1, 15 - i * 1.6 + rnd(3));
+        this.explosion(px, y, pz, 1.5 + Math.random() * 1.6);
+        if (i > 4) this.burst(px, pz, 1.8, 6, 12);
+      } });
+    }
+    for (let i = 0; i < 40; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(5), y: 11 + rnd(4), z: z + rnd(5), vx: rnd(17), vy: 6 + Math.random() * 14, vz: rnd(17), size: 0.2 + Math.random() * 0.35, life: 2.4, color: DARK, alpha: 1, gravity: 14, drag: 0.15, floor: 0 });
+  }
+
+  /** Flames and black smoke over burning oil, on damaged rigs and before one blows up. */
+  private blaze(dt: number, eye: THREE.Vector3): void {
+    const flame = (x: number, y: number, z: number, wide: number, size: number, rate: number) => {
+      const far = Math.hypot(x - eye.x, z - eye.z);
+      if (far > 260) return;
+      for (let n = dt * rate * clamp(1.3 - far / 200, 0.3, 1); n > Math.random(); n--) {
+        const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * wide, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
+        if (Math.random() < 0.6) this.particles.spawn({ look: Look.Fire, x: px, y: y + 0.4, z: pz, vx: rnd(0.8), vy: 2.4 + Math.random() * 2.6, vz: rnd(0.8), size: size * (0.7 + Math.random() * 0.7), grow: 0.7, life: 0.55 + Math.random() * 0.5, color: FIRE, gravity: -2, drag: 0.8 });
+        else this.particles.spawn({ look: Look.Smoke, x: px, y: y + 2 + Math.random() * 2, z: pz, vx: 1.5 + rnd(1), vy: 4 + Math.random() * 3, vz: 0.8 + rnd(1), size: size * 1.3, grow: 2.4, life: 2.4 + Math.random() * 1.8, alpha: 0.42, color: DARK, gravity: -0.6, drag: 0.5 });
+      }
+    };
+    for (const f of this.world.fires) flame(f.x, this.world.seaHeightAt(f.x, f.z), f.z, f.radius * 0.8, 1.15, Math.min(1, f.left / 2) * (14 + f.radius * 4));
+    for (const p of this.world.pieces) {
+      if (p.kind !== 'rig' || p.state === 'broken') continue;
+      const hurt = 1 - p.health / this.world.config.breaks.rig!.health;
+      if (p.state === 'fuse') flame(p.o.x, 9.5, p.o.z, 8, 1.7, 75);
+      else if (hurt > 0.2) flame(p.o.x + 4, 10.8, p.o.z + 2, 2.2, 1.1, hurt * 26);
+    }
   }
 
   onEvent(e: GameEvent, b: BoatState | undefined): void {
@@ -172,6 +225,18 @@ export class Effects {
         this.foam.stamp(x, z, 6, 0.95);
         break;
       }
+      case 'break':
+        if (e.kind === 'floe') this.crack(x, z);
+        else if (e.kind === 'barge') {
+          this.burst(x, z, 2.4, 7, 15);
+          this.explosion(x, sea() + 0.6, z, 2.2);
+          this.addRing(x, z, 1, this.world.config.breaks.barge!.blast!.radius, 0.7);
+          this.foam.stamp(x, z, 6, 0.7);
+        } else this.blowRig(x, z);
+        break;
+      case 'mend':
+        this.addRing(x, z, 1, 6, 0.9, 0.6);
+        break;
       case 'harpoonFire':
         for (let i = 0; i < 6; i++) this.particles.spawn({ look: Look.Smoke, x, y: y + 1.3, z, vx: vx + Math.sin(e.heading) * (3 + i) + rnd(1), vy: 0.6 + rnd(0.4), vz: vz + Math.cos(e.heading) * (3 + i) + rnd(1), size: 0.25, grow: 1.1, life: 0.6, alpha: 0.35, color: GREY, gravity: -0.4, drag: 2.5 });
         break;
@@ -318,6 +383,8 @@ export class Effects {
       this.water.ring(r.x, r.z, r.from + (r.to - r.from) * ease, r.strength * (1 - t));
     }
     if (own) this.seaSpray(f.time, own, dt);
+    for (let i = this.later.length - 1; i >= 0; i--) if ((this.later[i]!.left -= dt) <= 0) this.later.splice(i, 1)[0]!.act();
+    this.blaze(dt, camera.position);
     this.light.intensity *= Math.exp(-11 * dt);
     this.particles.update(dt, camera);
   }

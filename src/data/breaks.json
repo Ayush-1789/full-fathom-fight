@@ -1,0 +1,5 @@
+{
+  "floe":  { "health": 28, "ram": 11, "slow": 0.8, "returnAfter": 40 },
+  "barge": { "health": 28, "returnAfter": 35, "blast": { "radius": 14, "damage": 38, "shove": 15, "lift": 8 }, "fire": { "radius": 8, "time": 9 } },
+  "rig":   { "health": 75, "fuse": 2.5, "blast": { "radius": 27, "damage": 50, "shove": 20, "lift": 9 }, "fire": { "radius": 19, "time": 16 } }
+}

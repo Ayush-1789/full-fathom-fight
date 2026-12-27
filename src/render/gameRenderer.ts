@@ -11,10 +11,11 @@ import { Arsenal } from './arsenal';
 import { Effects } from './effects';
 import { FoamField } from './foamField';
 import { Finish } from './finish';
-import { Harbour } from './harbour';
+import { Bay } from './bay';
 import { focus } from './materials';
-import { HAZE, loadSky, SUN_LIGHT } from './sky';
+import { loadSky, makeHills, skyTime } from './sky';
 import { FIELD_HALF, Water } from './water';
+import { Weather } from './weather';
 
 /** Quality steps, best first. The game moves down by itself if frames are slow. */
 const QUALITY = [
@@ -47,7 +48,10 @@ export class GameRenderer {
   private readonly foam: FoamField;
   private readonly levels: typeof QUALITY | typeof PHONE_QUALITY;
   private readonly water: Water;
-  private readonly harbour: Harbour;
+  /** One for each map that has been shown. */
+  private readonly bays = new Map<string, Bay>();
+  private bay!: Bay;
+  readonly weather: Weather;
   private readonly finish: Finish;
   private readonly boats = new Map<number, BoatView>();
   private readonly arsenal: Arsenal;
@@ -56,6 +60,8 @@ export class GameRenderer {
   private slowFor = 0;
   /** Shadows of fixed things are drawn once, and again when textures have arrived. */
   private shadowsDue = 0;
+  /** When a sinking rig is gone and must lose its shadow. */
+  private shadowsAt = Infinity;
 
   constructor(container: HTMLElement, private readonly world: World, private readonly me = 0, phone = false) {
     this.levels = phone ? PHONE_QUALITY : QUALITY;
@@ -65,31 +71,41 @@ export class GameRenderer {
     this.renderer.shadowMap.autoUpdate = false;
     container.append(this.renderer.domElement);
 
-    this.scene.fog = new THREE.FogExp2(HAZE, 0.0011);
-    const sun = new THREE.DirectionalLight('#ffb679', 4.2);
-    sun.position.copy(SUN_LIGHT).multiplyScalar(300);
-    sun.castShadow = true;
-    sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.25;
-    Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 90, bottom: -90, near: 60, far: 560 });
-    this.scene.add(sun);
+    this.weather = new Weather(world, this.scene, phone ? 2048 : 4096);
 
     this.water = new Water(world.config.map, world.config.sea, world.config.match, world.phases);
-    this.harbour = new Harbour(world);
     this.arsenal = new Arsenal(world);
     this.effects = new Effects(world, this.foam, this.water);
-    this.scene.add(this.water.mesh, this.harbour.group, this.arsenal.group, this.effects.particles.mesh, this.effects.light);
+    this.scene.add(this.weather.group, makeHills(), this.water.mesh, this.arsenal.group, this.effects.particles.mesh, this.effects.light);
 
     this.finish = new Finish(this.renderer, this.scene, this.rig.camera);
 
+    this.setPlace();
     this.applyQuality();
     addEventListener('resize', () => this.applyQuality());
   }
 
   async load(): Promise<void> {
-    const [sky] = await Promise.all([loadSky(this.renderer, this.scene), this.harbour.load()]);
+    const [sky] = await Promise.all([loadSky(this.renderer, this.scene), this.bay.ready]);
     this.scene.add(sky);
+    // The sky photo sets its own brightness when it arrives.
+    this.weather.set();
+    this.shadowsDue = 2;
+  }
+
+  /** Shows the map and weather the world has now. */
+  setPlace(): void {
+    const map = this.world.place;
+    let bay = this.bays.get(map.id);
+    if (!bay) {
+      this.bays.set(map.id, (bay = new Bay(this.world, map)));
+      this.scene.add(bay.group);
+      void bay.ready.then(() => { this.shadowsDue = 2; });
+    }
+    for (const b of this.bays.values()) b.group.visible = b === bay;
+    this.bay = bay;
+    this.water.setMap(map);
+    this.weather.set();
     this.shadowsDue = 2;
   }
 
@@ -156,12 +172,16 @@ export class GameRenderer {
     if (own) this.rig.kick(kick);
     // Blasts shake everyone close by.
     if (e.type === 'explode' || e.type === 'sink') this.rig.kick(near * 0.75);
+    if (e.type === 'break' && e.kind !== 'floe') { this.rig.kick(near * (e.kind === 'rig' ? 1.4 : 0.8)); }
+    if (e.type === 'break' && e.kind === 'rig') this.shadowsAt = frame.time + 5.2;
     if (own && e.type === 'respawn') this.rig.snap();
   }
 
   /** Call when a new fight starts. */
   reset(): void {
     this.effects.reset();
+    this.shadowsAt = Infinity;
+    this.shadowsDue = 1;
     this.rig.snap();
   }
 
@@ -180,17 +200,27 @@ export class GameRenderer {
     this.water.syncEvent(this.world.sea(time));
     const { mortar } = this.world.config.combat;
     this.water.zones(this.world.zones);
-    this.water.marks([...frame.strikes].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))
-      .map((s) => ({ x: s.x, z: s.z, radius: mortar.radius, progress: 1 - s.left / mortar.delay, own: s.by === this.me })));
+    const fuses = this.world.pieces.filter((p) => p.state === 'fuse').map((p) => {
+      const { blast, fuse } = this.world.config.breaks[p.kind]!;
+      return { x: p.o.x, z: p.o.z, radius: blast!.radius, progress: 1 - p.left / fuse!, own: false };
+    });
+    this.water.marks([...fuses, ...[...frame.strikes].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))
+      .map((s) => ({ x: s.x, z: s.z, radius: mortar.radius, progress: 1 - s.left / mortar.delay, own: s.by === this.me }))]);
     for (const [id, v] of this.boats) v.group.visible = frame.boats.some((o) => o.id === id);
-    for (const o of frame.boats) this.view(o).update(o, time, dt, o.id === this.me && !this.enemyView);
+    for (const o of frame.boats) this.view(o).update(o, time, dt, o.id === this.me ? !this.enemyView : this.world.lit(o, time), o.id !== this.me && this.world.dark(b, o, time));
     if (view === 'replay') this.rig.film(b, frame.boats.find((o) => o.id === this.killer), this.world, time, dt);
     else this.rig.update(b, this.world, time, dt, view);
     this.rig.camera.updateMatrixWorld();
     this.arsenal.update(frame, this.me, dt, this.rig.camera);
     this.effects.update(frame, this.me, dt, this.rig.camera);
-    this.harbour.update(time, this.rig.camera.position);
+    this.bay.update(time, dt, this.rig.camera.position);
+    this.weather.update(time, dt, this.rig.camera);
+    skyTime.value = time;
+    const { lamp } = this.world.config.map, { storm } = this.world.config.match;
+    this.water.beam(lamp.x, lamp.z, this.world.beamAngle(time), this.weather.storm ? 1 : 0, storm.beamWidth, storm.beamReach);
+    this.water.fires(this.world.fires);
     focus.value.set(b.x, b.y + 0.5, b.z);
+    if (time > this.shadowsAt) { this.shadowsAt = Infinity; this.shadowsDue = 1; }
     if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }
     this.foam.update(this.renderer, dt);
 

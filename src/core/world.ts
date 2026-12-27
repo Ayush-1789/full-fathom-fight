@@ -3,10 +3,12 @@ import { stepCollisions } from './collide';
 import { hurt, makeCrates, safestSpawn, shove, stepCrates, stepItems, stepProjectiles, stepRams, stepWeapons, surfaceStrike } from './combat';
 import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './match';
 import { isUnder, stepDive } from './dive';
+import { wrap } from './math';
 import { waterDepth } from './terrain';
+import { crush, makePieces, stepScenery, type Fire, type Piece } from './scenery';
 import { makeZones, stepZones, type Zone } from './zones';
 import { wavePhases, waveHeight } from './waves';
-import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MatchMode, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo } from './types';
+import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MapConfig, type MatchMode, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo, type Weather } from './types';
 
 export const STEPS_PER_SECOND = 30;
 export const STEP = 1 / STEPS_PER_SECOND;
@@ -30,6 +32,12 @@ export class World {
   over = false;
   mode: MatchMode = 'solo';
   zones: Zone[] = [];
+  /** The map as it is drawn, with everything whole. `config.map` lists only what still stands. */
+  place: MapConfig;
+  weather: Weather = 'day';
+  pieces: Piece[] = [];
+  fires: Fire[] = [];
+  private readonly calmAmplitude: number;
   /** Points of the two teams. */
   teamScore: [number, number] = [0, 0];
   /** Counts matches, so a rematch gets a different sea event. */
@@ -40,6 +48,9 @@ export class World {
   private seaNow: SeaState = CALM;
 
   constructor(readonly config: GameConfig, readonly seed: number) {
+    this.place = config.map;
+    this.calmAmplitude = config.sea.amplitude;
+    this.pieces = makePieces(this);
     this.phases = wavePhases(config.sea, seed);
     this.plan = planSea(config.match, seed, 0);
     this.crates = makeCrates(this);
@@ -67,6 +78,38 @@ export class World {
     this.timed = true;
     this.round++;
     this.plan = planSea(this.config.match, this.seed, this.round);
+  }
+
+  /** Moves to another map or weather. Start a match or clear the water after it. */
+  setPlace(map: MapConfig, weather: Weather): void {
+    this.place = map;
+    this.weather = weather;
+    this.config.map = { ...map };
+    this.config.sea.amplitude = this.calmAmplitude * (weather === 'storm' ? this.config.match.storm.waves : 1);
+  }
+
+  /** Broken things no longer stop boats and shots. */
+  refreshObstacles(): void {
+    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.pieces.some((p) => p.o === o && p.state !== 'broken'));
+  }
+
+  /** Direction of the searchlight. A second beam points the other way. */
+  beamAngle(time = this.time): number {
+    return wrap(time * this.config.match.storm.beamTurn);
+  }
+
+  /** In a night storm the searchlight shows everyone in it, even divers. */
+  lit(b: { x: number; z: number }, time = this.time): boolean {
+    if (this.weather !== 'storm') return false;
+    const { lamp } = this.config.map, { beamWidth, beamReach } = this.config.match.storm;
+    const dx = b.x - lamp.x, dz = b.z - lamp.z;
+    const off = Math.abs(wrap(Math.atan2(dx, dz) - this.beamAngle(time)));
+    return Math.hypot(dx, dz) < beamReach && Math.min(off, Math.PI - off) < beamWidth;
+  }
+
+  /** Too far away in the dark. Muzzle flashes give a boat away, and so does the searchlight. */
+  dark(from: { x: number; z: number }, b: BoatState, time = this.time): boolean {
+    return this.weather === 'storm' && Math.hypot(b.x - from.x, b.z - from.z) > this.config.match.storm.sight && b.reload <= 0 && !this.lit(b, time);
   }
 
   /** Whether a boat can be hurt by what `id` fires. */
@@ -124,7 +167,7 @@ export class World {
       divePhase: 'surface', phaseTime: 0, underTime: 0, underDistance: 0, submerge: 0,
       diveCooldown: 0, diveArmed: true, diveHeld: false,
       health: this.config.boats[type].health, sunk: false, respawnIn: 0, safeFor: 0, reload: 0,
-      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0, streak: 0,
+      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, burnGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0, streak: 0,
     };
     boat.y = this.rideHeight(boat);
     const i = this.boats.findIndex((b) => b.id === id);
@@ -144,6 +187,9 @@ export class World {
     this.mode = 'solo';
     this.zones = [];
     this.teamScore = [0, 0];
+    this.pieces = makePieces(this);
+    this.fires = [];
+    if (this.pieces.length) this.refreshObstacles();
     this.startTick = this.tick;
     this.seaAt = -1;
     this.harpoons = [];
@@ -167,7 +213,7 @@ export class World {
   /** Advances the match by exactly one step and returns what happened. */
   step(inputs: ReadonlyMap<number, BoatInput>): GameEvent[] {
     const events: GameEvent[] = [];
-    const { boats, dive, handling, map } = this.config;
+    const { boats, dive, handling } = this.config;
     this.tick++;
     if (this.timed) this.stepClock(events);
 
@@ -187,7 +233,8 @@ export class World {
       b.x += b.vx * STEP;
       b.z += b.vz * STEP;
       if (isUnder(b)) b.underDistance += Math.hypot(b.vx, b.vz) * STEP;
-      stepCollisions(b, map, handling, STEP, events, this.sea().level);
+      crush(this, b, events);
+      stepCollisions(b, this.config.map, handling, STEP, events, this.sea().level);
 
       if (wasUnder && !isUnder(b)) {
         launch(b, dive.breachSpeed, events);
@@ -199,6 +246,7 @@ export class World {
     stepItems(this, STEP, events);
     stepRams(this, events);
     stepProjectiles(this, STEP, events);
+    stepScenery(this, STEP, events);
     stepCrates(this, STEP, events);
     if (!this.over) stepZones(this, STEP, events);
     return events;

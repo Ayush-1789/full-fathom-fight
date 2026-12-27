@@ -1,16 +1,15 @@
 import { launch } from './boat';
 import { forceUp, isUnder } from './dive';
 import { hitsObstacle, hullDistance } from './collide';
-import { clamp, lerp, seededRandom } from './math';
+import { clamp, lerp, seededRandom, wrap } from './math';
 import type { BoatInput, BoatState, Cause, Crate, GameEvent, ItemType, Mine, Shot, Torpedo } from './types';
+import { damagePieces } from './scenery';
 import type { World } from './world';
 
-const TURN = Math.PI * 2;
 const DEG = Math.PI / 180;
 const SUBSTEPS = 4;
 /** Sinks in a row that count as a streak worth ending. */
 export const STREAK = 3;
-const wrap = (a: number) => a - TURN * Math.round(a / TURN);
 
 /** Everything a shot, ram or bot may aim at. */
 export const canBeHit = (b: BoatState) => !b.sunk && !isUnder(b);
@@ -317,6 +316,7 @@ export function stepItems(w: World, dt: number, events: GameEvent[]): void {
     if (s.left > 1e-6) continue;
     w.strikes = w.strikes.filter((o) => o !== s);
     events.push({ boat: s.by, x: s.x, z: s.z, type: 'explode', kind: 'mortar' });
+    damagePieces(w, s.x, s.z, mortar.radius * 0.7, mortar.damage, s.by, events);
     for (const b of w.boats) {
       if (!w.foe(s.by, b) || !canBeHit(b) || Math.hypot(b.x - s.x, b.z - s.z) > mortar.radius) continue;
       shove(b, s.x, s.z, mortar.shove, mortar.lift, w.config.boats[b.type].mass, events);
@@ -329,6 +329,7 @@ function explodeMine(w: World, m: Mine, events: GameEvent[]): void {
   const c = w.config.combat.mines;
   w.mines = w.mines.filter((o) => o !== m);
   events.push({ boat: m.by, x: m.x, z: m.z, type: 'explode', kind: 'mine' });
+  damagePieces(w, m.x, m.z, c.blast, c.damage, m.by, events);
   for (const b of w.boats) {
     if (b.sunk || !w.foe(m.by, b) || b.y - w.seaHeightAt(m.x, m.z) > c.jumpHeight + 2) continue;
     if (hullDistance(b, m.x, m.z, w.config.handling) - w.config.handling.hullRadius > c.blast) continue;
@@ -358,6 +359,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
       if (mine) { explodeMine(w, mine, events); return false; }
       if (w.groundAt(s.x, s.z) > s.y || hitsObstacle(map, s.x, s.z, 0, 'shots')) {
         events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotBlocked', y: s.y });
+        damagePieces(w, s.x, s.z, 0, cannon.damage, s.by, events);
         return false;
       }
       // Shells skim through small crests, so waves give cover but do not eat every shot.
@@ -385,6 +387,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
       }
       if (t.left <= 0 || w.depthAt(t.x, t.z) < torpedo.minDepth || hitsObstacle(map, t.x, t.z, 0, 'divers')) {
         events.push({ boat: t.by, x: t.x, z: t.z, type: 'explode', kind: 'torpedo' });
+        damagePieces(w, t.x, t.z, 3, torpedo.damage, t.by, events);
         return false;
       }
     }

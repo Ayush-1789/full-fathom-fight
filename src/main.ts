@@ -9,7 +9,7 @@ import { Keyboard } from './controllers/keyboard';
 import { Player } from './controllers/player';
 import { Touch } from './controllers/touch';
 import { World } from './core/world';
-import { loadBotSettings, loadGameConfig } from './data';
+import { loadBotSettings, loadGameConfig, MAPS } from './data';
 import { GameRenderer } from './render/gameRenderer';
 import { LocalSession } from './session/localSession';
 import { Replay } from './session/replay';
@@ -39,9 +39,14 @@ const session = new LocalSession(world, [player], PLAYER);
 const skirmish = new Skirmish(world, session, player, loadBotSettings());
 /** Set while the tutorial runs in place of a fight. */
 let tutorial: Tutorial | null = null;
-const setup = new Setup(config, ({ boat, mode }) => { skirmish.mode = mode; skirmish.choose(boat); });
+const setup = new Setup(config, ({ boat, mode }) => {
+  skirmish.mode = mode;
+  skirmish.choose(boat);
+  if (choosePlace()) { skirmish.restart(true); renderer.reset(); }
+});
 skirmish.type = setup.choice.boat;
 skirmish.mode = setup.choice.mode;
+world.setPlace(MAPS[setup.choice.map], setup.choice.weather);
 const replay = new Replay();
 /** When the player's boat went down, until its replay has started. */
 let sunkAt: { time: number; by: number } | null = null;
@@ -50,6 +55,7 @@ skirmish.restart(true);
 const renderer = new GameRenderer(el('game'), world, PLAYER, touch.on && Math.min(screen.width, screen.height) < 600);
 const hud = new Hud(world, renderer, PLAYER);
 hud.tapHint = () => touch.on;
+renderer.weather.onStrike = (far) => { if (mode === 'playing') sound.thunder(far); };
 const haptics = new Haptics(PLAYER, () => touch.on);
 const sound = new Sound();
 const controls = new ControlsScreen(bindings, touch);
@@ -58,6 +64,15 @@ const coach = new Coach(bindings, config, () => touch.on);
 if (!import.meta.env.DEV) el('tuning-hint').remove();
 const panel = !import.meta.env.DEV ? null : new TuningPanel(config, renderer, session, skirmish.settings, () => skirmish.fill(), PLAYER, (text) => hud.say(text));
 panel?.show(false);
+
+/** Moves to the chosen map and weather, or to the calm harbour for lessons. Returns whether anything changed. */
+function choosePlace(lesson = false): boolean {
+  const map = MAPS[lesson ? 'harbour' : setup.choice.map], weather = lesson ? 'day' : setup.choice.weather;
+  if (world.place === map && world.weather === weather) return false;
+  world.setPlace(map, weather);
+  renderer.setPlace();
+  return true;
+}
 
 type Mode = 'loading' | 'title' | 'setup' | 'playing' | 'paused' | 'over';
 let mode: Mode = 'loading';
@@ -83,6 +98,7 @@ async function goFullScreen(): Promise<void> {
 /** Starts a fight or the tutorial. Call it from a click or key press, so sound may start. */
 function begin(kind: 'fight' | 'tutorial'): void {
   tutorial = kind === 'tutorial' ? new Tutorial(world, session, player) : null;
+  choosePlace(!!tutorial);
   if (tutorial) tutorial.start(); else skirmish.restart();
   endReplay();
   renderer.reset();
@@ -95,6 +111,7 @@ function begin(kind: 'fight' | 'tutorial'): void {
 
 function toMenu(): void {
   tutorial = null;
+  choosePlace();
   skirmish.restart(true);
   endReplay();
   renderer.reset();
@@ -248,7 +265,7 @@ function frame(now: number): void {
   for (const e of events) {
     if (!film) renderer.onEvent(e, view);
     if (menu) continue;
-    if (mode === 'playing') haptics.onEvent(e);
+    if (mode === 'playing') haptics.onEvent(e, Math.hypot(e.x - boat.x, e.z - boat.z));
     // The live fight goes on in silence during a replay, except for news about the match.
     if (!film || e.boat === -1) sound.onEvent(e, boat, renderer.rig.facing);
     hud.onEvent(e, view);
@@ -269,7 +286,7 @@ function frame(now: number): void {
   // After the camera has moved, so names and arrows stay on their boats.
   const torpedo = mode === 'playing' ? hud.update(view, dt) : null;
   hud.guide(view, tutorial?.guide() ?? null);
-  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health);
+  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health, renderer.weather.storm && !menu);
 }
 
 void renderer.load().finally(() => {

@@ -1,14 +1,13 @@
 import { aimTarget, canBeHit, leadPoint } from '../core/combat';
 import { bandAt } from '../core/match';
-import { hitsObstacle } from '../core/collide';
+import { hitsObstacle, obstacleAt } from '../core/collide';
 import { isUnder, showsBubbles } from '../core/dive';
-import { clamp, seededRandom } from '../core/math';
+import { clamp, seededRandom, wrap } from '../core/math';
 import { STEP, type World } from '../core/world';
 import { IDLE_INPUT, type BoatInput, type BoatState, type ItemType } from '../core/types';
 import type { BotSettings, BotStyle, BotStyleName } from '../data';
 import type { Controller } from '../session/localSession';
 
-const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 const DEG = Math.PI / 180;
 
 /** What a bot remembers of an enemy it saw. */
@@ -91,8 +90,10 @@ export class BotController implements Controller {
     for (const b of this.world.boats) {
       if (b.id === me.id || b.team === me.team) continue;
       if (b.sunk) { this.seen.delete(b.id); continue; }
-      const hidden = isUnder(b) && b.divePhase !== 'surfacing' && !showsBubbles(b, this.world.config.dive);
-      if (!hidden) this.seen.set(b.id, { id: b.id, x: b.x, z: b.z, vx: b.vx, vz: b.vz, heading: b.heading, health: b.health, seen: now });
+      const hidden = !this.world.lit(b) && isUnder(b) && b.divePhase !== 'surfacing' && !showsBubbles(b, this.world.config.dive);
+      // Lost from view in the dark, but not forgotten at once.
+      if (this.world.dark(me, b)) { if (now - (this.seen.get(b.id)?.seen ?? -99) > this.settings.memory) this.seen.delete(b.id); }
+      else if (!hidden) this.seen.set(b.id, { id: b.id, x: b.x, z: b.z, vx: b.vx, vz: b.vz, heading: b.heading, health: b.health, seen: now });
       else if (now - (this.seen.get(b.id)?.seen ?? -99) > this.settings.memory) this.seen.delete(b.id);
     }
   }
@@ -242,6 +243,18 @@ export class BotController implements Controller {
     return best;
   }
 
+  /** Something explosive is straight ahead, with an enemy beside it and nobody friendly near. */
+  private fuelShot(me: BoatState): boolean {
+    const { breaks, combat } = this.world.config;
+    return this.world.pieces.some((p) => {
+      const blast = breaks[p.kind]!.blast, d = Math.hypot(p.o.x - me.x, p.o.z - me.z);
+      if (!blast || p.state !== 'whole' || d > combat.cannon.range - 2 || d < blast.radius * 0.95) return false;
+      if (Math.abs(wrap(Math.atan2(p.o.x - me.x, p.o.z - me.z) - me.heading)) > (p.o.kind === 'box' ? p.o.hx * 0.8 : p.o.r * 0.7) / d) return false;
+      const close = (b: { x: number; z: number }) => Math.hypot(b.x - p.o.x, b.z - p.o.z) < blast.radius * 0.8;
+      return [...this.seen.values()].some(close) && !this.world.boats.some((b) => b.id !== me.id && b.team === me.team && !b.sunk && close(b));
+    });
+  }
+
   private clearLine(me: BoatState, to: { x: number; z: number }): boolean {
     const d = Math.hypot(to.x - me.x, to.z - me.z);
     for (let s = 6; s < d - 3; s += 5) {
@@ -265,7 +278,13 @@ export class BotController implements Controller {
       let cost = Math.abs(off) * 6 + Math.abs(wrap(h - me.heading)) * 0.5;
       for (const [d, weight] of [[5, 70], [10, 50], [16, 36], [23, 22], [32, 9]] as const) {
         const x = me.x + Math.sin(h) * d, z = me.z + Math.cos(h) * d;
-        if (this.world.depthAt(x, z) < minDepth || hitsObstacle(map, x, z, 2.6, under ? 'divers' : 'boats')) cost += weight;
+        const solid = obstacleAt(map, x, z, 2.6, under ? 'divers' : 'boats');
+        // Thin ice only costs some speed.
+        const thin = solid?.breaks && this.world.config.breaks[solid.breaks]!.ram;
+        if (this.world.depthAt(x, z) < minDepth || (solid && !thin)) cost += weight;
+        else if (thin) cost += weight * (Math.hypot(me.vx, me.vz) > thin + 2 ? 0.12 : 0.8);
+        if (!under && this.world.fires.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 1)) cost += weight * 0.8;
+        if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.o.x - x, p.o.z - z) < 24)) cost += weight * 0.8;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
@@ -276,7 +295,8 @@ export class BotController implements Controller {
     this.pace = 1;
     for (const d of [8, 14, 20]) {
       const x = me.x + Math.sin(me.heading) * d, z = me.z + Math.cos(me.heading) * d;
-      if (this.world.depthAt(x, z) < 0.9 || hitsObstacle(map, x, z, 2, under ? 'divers' : 'boats')) { this.pace = d < 10 ? 0.35 : d < 16 ? 0.6 : 0.85; break; }
+      const solid = obstacleAt(map, x, z, 2, under ? 'divers' : 'boats');
+      if (this.world.depthAt(x, z) < 0.9 || (solid && !(solid.breaks && this.world.config.breaks[solid.breaks]!.ram))) { this.pace = d < 10 ? 0.35 : d < 16 ? 0.6 : 0.85; break; }
     }
     return best;
   }
@@ -301,6 +321,7 @@ export class BotController implements Controller {
       // People do not fire on every single beat.
       this.pauseFire = this.world.config.combat.cannon.reload + this.random() * 1.6 * (1.1 - this.settings.skill);
     }
+    if (!fire && canBeHit(me) && this.pauseFire <= 0 && me.reload <= 0 && this.fuelShot(me)) { fire = true; this.pauseFire = 0.7; }
     const item = this.useItem;
     this.useItem = false;
     return { steer, throttle, drift: this.drift && this.backFor <= 0, dive: this.diveFor > 0, fire, item };

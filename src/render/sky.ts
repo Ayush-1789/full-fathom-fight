@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mood } from './materials';
 
 /** Measured from the sky photo, so highlights on the water line up with the sun you see. */
 const AZIMUTH = (0.6084 - 0.5) * Math.PI * 2;
@@ -9,16 +10,18 @@ const direction = (elevation: number) => {
 export const SUN_IN_SKY = direction(7.2);
 /** Raised for shading, because a true 7 degree sun leaves most of the bay in shadow. */
 export const SUN_LIGHT = direction(24);
-export const HAZE = new THREE.Color('#8c93a3');
 
 export const skyUniforms = {
   uSky: { value: null as THREE.Texture | null },
   uSunSky: { value: SUN_IN_SKY },
+  ...mood,
 };
+
+export const skyTime = { value: 0 };
 
 /** Looks up the sky photo in a direction. Shared by the sky, water, haze and distant hills. */
 export const SKY_GLSL = `
-  uniform sampler2D uSky; uniform vec3 uSunSky;
+  uniform sampler2D uSky; uniform vec3 uSunSky; uniform float uNight, uHaze; uniform vec4 uFlash, uTint;
   vec3 skyColor(vec3 d, float lod){
     d = normalize(vec3(d.x, max(d.y, .004), d.z));
     // The photo holds the top 53% of a full panorama.
@@ -27,7 +30,15 @@ export const SKY_GLSL = `
     float s = max(dot(d, uSunSky), 0.);
     // Darker, moodier sky, with the brightness of the real sun put back.
     c = pow(c, vec3(1.32)) * vec3(.94, .92, .97);
+    float cloud = dot(c, vec3(.3, .5, .2));
     c += vec3(1., .50, .18) * pow(s, 14.) * .08 + vec3(1., .62, .28) * pow(s, 260.) * .9;
+    c = mix(c, vec3(dot(c, vec3(.3, .5, .2))) * uTint.rgb, uTint.a);
+    if (uNight > 0.) {
+      vec3 dark = mix(vec3(.007, .011, .018), vec3(.034, .046, .064), smoothstep(.02, .75, cloud));
+      float near = max(dot(normalize(vec3(d.x, .0001, d.z)), uFlash.xyz), 0.);
+      dark += uFlash.w * vec3(.42, .52, .86) * (.10 + cloud * .5) * (.16 + pow(near, 5.));
+      c = mix(c, dark, uNight);
+    }
     return c;
   }`;
 
@@ -57,13 +68,23 @@ export async function loadSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene)
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(2600, 48, 24),
     new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: skyUniforms,
+      side: THREE.BackSide, depthWrite: false, uniforms: { ...skyUniforms, uTime: skyTime },
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-      fragmentShader: `varying vec3 vDir; ${SKY_GLSL}
+      fragmentShader: `varying vec3 vDir; uniform float uTime; ${SKY_GLSL}
+        float sh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float sn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(sh(i), sh(i + vec2(1., 0.)), f.x), mix(sh(i + vec2(0., 1.)), sh(i + vec2(1., 1.)), f.x), f.y); }
         void main(){ vec3 d = normalize(vDir); vec3 c = skyColor(d, 0.);
-          c += vec3(1., .72, .38) * smoothstep(.99955, .9998, dot(d, uSunSky)) * 9.;
+          c += vec3(1., .72, .38) * smoothstep(.99955, .9998, dot(d, uSunSky)) * 9. * (1. - uNight);
+          if (uNight > 0. && d.y > 0.) {
+            // Low storm clouds race over the bay.
+            vec2 q = d.xz / (d.y + .16) * 1.5 + vec2(.021, .013) * uTime;
+            float f = sn(q) * .5 + sn(q * 2.3 + 5.) * .28 + sn(q * 5.1 + uTime * .02) * .14 + sn(q * 11.) * .08;
+            float near = max(dot(normalize(vec3(d.x, .0001, d.z)), uFlash.xyz), 0.);
+            c *= .35 + 1.5 * smoothstep(.28, .75, f);
+            c += uFlash.w * uNight * vec3(.36, .46, .80) * smoothstep(.35, .8, f) * (.05 + .7 * pow(near, 7.));
+          }
           // Below the horizon you only ever see it through water.
-          c = mix(c, vec3(.010, .058, .068), smoothstep(-.01, -.04, d.y));
+          c = mix(c, vec3(.010, .058, .068) * (1. - uNight * .85), smoothstep(-.01, -.04, d.y));
           gl_FragColor = vec4(c, 1.); }`,
     }),
   );
@@ -101,7 +122,7 @@ export function makeHills(): THREE.Mesh {
     fragmentShader: `varying float vFade; varying vec3 vP; ${SKY_GLSL}
       void main(){ vec3 sky = skyColor(vec3(normalize(vP.xz), .03).xzy, 5.);
         float low = 1. - smoothstep(0., 60., vP.y);
-        gl_FragColor = vec4(mix(vec3(.030, .040, .060), sky, clamp(vFade + low * .14, 0., 1.)), 1.); }`,
+        gl_FragColor = vec4(mix(vec3(.030, .040, .060) * (1. - uNight * .85), sky, clamp(vFade + low * .14, 0., 1.)), 1.); }`,
   }));
   m.frustumCulled = false;
   return m;

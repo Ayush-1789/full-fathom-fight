@@ -1,0 +1,149 @@
+import * as THREE from 'three';
+import type { Piece } from '../core/scenery';
+import type { MapConfig, ObstacleConfig } from '../core/types';
+import type { World } from '../core/world';
+import { makeBeam, makeFort, makeFreighter, makeLighthouse, makeMast, makePier } from './buildings';
+import { addRocks, groundHeight, makeTerrain, model } from './ground';
+import { makeBerg, makeFloe, makeGlacier, makeStation } from './ice';
+import { glow } from './materials';
+import { makeBarge, makeRig, makeTanks } from './oil';
+
+/** `ease` is how much it follows the waves. Something aground does not follow the tide either. */
+interface Floater { object: THREE.Object3D; x: number; z: number; y: number; ease: number; heading: number; pitch: number; roll: number }
+
+/** The picture of something that can break. `ease` and `y` are as for a floater. */
+export interface PieceView {
+  object: THREE.Object3D;
+  ease: number;
+  y: number;
+  update(p: Piece, dt: number, time: number): void;
+}
+
+/** Everything fixed or floating on one map. Looks only: collisions come from the core's map data. */
+export class Bay {
+  readonly group = new THREE.Group();
+  private readonly floaters: Floater[] = [];
+  private readonly pieces = new Map<string, { view: PieceView; float: Floater }>();
+  private beam: THREE.Group | null = null;
+  private dish: THREE.Group | null = null;
+  private readonly beacons = glow('#ff2a1a', 6);
+  readonly ready: Promise<unknown>;
+
+  constructor(private readonly world: World, private readonly map: MapConfig) {
+    const snow = map.id === 'ice';
+    this.group.add(makeTerrain(map, snow));
+    if (map.id === 'harbour') this.harbour();
+    if (map.id === 'ice') this.ice();
+    if (map.id === 'oil') this.oil();
+    for (const o of map.obstacles) if (o.breaks) this.piece(o);
+    this.ready = Promise.all([addRocks(this.group, map, snow), this.addBuoys()]);
+  }
+
+  private stand(object: THREE.Object3D, x: number, y: number, z: number): void {
+    object.position.set(x, y, z);
+    this.group.add(object);
+  }
+
+  private harbour(): void {
+    const { map } = this;
+    const { tower, beam } = makeLighthouse();
+    const { x, z } = map.lamp;
+    this.stand(tower, x, groundHeight(map, x, z) - 0.7, z);
+    tower.add(beam);
+    this.beam = beam;
+    const { fort, dish } = makeFort();
+    const f = map.islands.find((i) => i.id === 'fort')!;
+    this.stand(fort, f.x - 3, 6.2, f.z);
+    this.dish = dish;
+    for (const o of map.obstacles) {
+      if (o.kind !== 'box') continue;
+      if (o.id === 'pier') this.group.add(makePier(o));
+      if (o.id === 'ship') this.float(makeFreighter(), o.x, o.z, -0.4, 0.16, o.rot, 0, 0.02);
+      if (o.id === 'wreck') {
+        const wreck = makeFreighter('wreck');
+        wreck.scale.setScalar((o.hz * 2) / 56);
+        this.float(wreck, o.x, o.z, -0.9, 0.05, o.rot, -0.2, 0.3);
+      }
+    }
+  }
+
+  private mast(): void {
+    const { x, z, height } = this.map.lamp, y = groundHeight(this.map, x, z), tall = height - y - 0.8;
+    const mast = makeMast(tall);
+    this.stand(mast, x, y, z);
+    this.beam = makeBeam(tall + 0.8);
+    mast.add(this.beam);
+  }
+
+  private ice(): void {
+    this.mast();
+    this.group.add(makeGlacier(this.map), makeStation(this.map));
+    for (const o of this.map.obstacles) {
+      // Icebergs reach deep, so waves hardly move them.
+      if (o.kind === 'circle' && o.id.startsWith('berg')) this.float(makeBerg(o), o.x, o.z, 0, 0.06, o.x, 0, 0);
+      if (o.kind === 'box' && o.id === 'ship') this.float(makeFreighter('icebreaker'), o.x, o.z, -0.4, 0.1, o.rot, 0, 0.05);
+    }
+  }
+
+  private oil(): void {
+    this.mast();
+    this.group.add(makeTanks(this.map));
+    for (const o of this.map.obstacles) if (o.kind === 'box' && o.id === 'ship') this.float(makeFreighter('tanker'), o.x, o.z, -1.2, 0.12, o.rot, 0, 0);
+  }
+
+  private piece(o: ObstacleConfig): void {
+    const view = o.breaks === 'floe' && o.kind === 'circle' ? makeFloe(o) : o.breaks === 'rig' && o.kind === 'box' ? makeRig(o) : makeBarge();
+    if (o.breaks === 'rig') { this.stand(view.object, o.x, 0, o.z); this.pieces.set(o.id, { view, float: null! }); return; }
+    this.pieces.set(o.id, { view, float: this.float(view.object, o.x, o.z, view.y, view.ease, o.kind === 'box' ? o.rot : o.x, 0, 0) });
+  }
+
+  private async addBuoys(): Promise<void> {
+    const m = await model('ocean_buoy');
+    if (!m) return;
+    const lamp = new THREE.SphereGeometry(0.1, 8, 6);
+    const count = 22, { radius } = this.map;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const buoy = new THREE.Group();
+      const body = new THREE.Mesh(m.geometry, m.material);
+      const light = new THREE.Mesh(lamp, this.beacons);
+      light.position.y = 1.82;
+      buoy.add(body, light);
+      buoy.scale.setScalar(2);
+      this.float(buoy, Math.sin(a) * (radius + 6), Math.cos(a) * (radius + 6), -0.1, 1, a, 0, 0);
+    }
+  }
+
+  private float(object: THREE.Object3D, x: number, z: number, y: number, ease: number, heading: number, pitch: number, roll: number): Floater {
+    object.rotation.order = 'YXZ';
+    this.group.add(object);
+    const f = { object, x, z, y, ease, heading, pitch, roll };
+    this.floaters.push(f);
+    return f;
+  }
+
+  update(time: number, dt: number, eye: THREE.Vector3): void {
+    // The rules know this angle too: in a storm the beam shows hidden boats.
+    if (this.beam) this.beam.rotation.y = this.world.beamAngle(time);
+    if (this.dish) this.dish.rotation.y = time * 1.4;
+    this.beacons.emissiveIntensity = Math.sin(time * 2.6) > 0.55 ? 14 : 0.6;
+    for (const f of this.floaters) {
+      // A buoy right in front of the camera would hide the boat.
+      if (Math.hypot(f.x, f.z) > this.map.radius) f.object.visible = Math.hypot(f.x - eye.x, f.z - eye.z) > 13;
+      const h = this.world.seaHeightAt(f.x, f.z, time);
+      const e = 1.5;
+      const sx = (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;
+      const sz = (this.world.seaHeightAt(f.x, f.z + e, time) - h) / e;
+      const s = Math.sin(f.heading), c = Math.cos(f.heading);
+      const { level } = this.world.sea(time);
+      f.object.position.set(f.x, f.y + (f.ease < 0.1 ? 0 : level) + (h - level) * f.ease, f.z);
+      f.object.rotation.set(f.pitch - (sx * s + sz * c) * f.ease, f.heading, f.roll + (sx * c - sz * s) * f.ease);
+    }
+    for (const p of this.world.pieces) {
+      const mine = this.pieces.get(p.id);
+      if (!mine) continue;
+      mine.view.update(p, dt, time);
+      if (mine.float) mine.float.y = mine.view.y;
+    }
+  }
+}

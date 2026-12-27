@@ -50,6 +50,18 @@ Below half health a boat smokes, leans, turns slower and loses some speed. After
 
 Crates hold a torpedo, mines, a harpoon, a shield, a shockwave or a mortar.
 
+## The maps
+
+Each map can be played by day or in a night storm.
+
+| Map | What is special |
+| --- | --- |
+| Harbour | A pier, a fort, and a stranded freighter |
+| Ice bay | Sea ice blocks slow boats. Ram it at 21 knots or more, or shoot it, and it breaks. It freezes over again after 40 seconds |
+| Oil field | Fuel barges blow up when shot. Rigs sound an alarm first, then explode, sink and leave burning oil. Divers are safe below the flames |
+
+In a **night storm** the waves are higher, and boats more than 62 m away are hidden in the dark. Firing gives a boat away. So does the turning searchlight, which shows even divers.
+
 ## The captains
 
 | Captain | Usual boat | Habit |
@@ -84,7 +96,7 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 
 | Folder | Job |
 | --- | --- |
-| `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide and sea events, `bots.json` the bots |
+| `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide, sea events and storm, `map-*.json` the maps, `breaks.json` what can be destroyed, `bots.json` the bots |
 | `src/core` | The game rules. No graphics, browser or network code |
 | `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, records the replay, and can fake internet lag |
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |

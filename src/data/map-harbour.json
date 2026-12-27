@@ -1,8 +1,10 @@
 {
-  "name": "Practice bay",
+  "id": "harbour",
+  "name": "Harbour",
   "radius": 160,
   "boundaryPush": 12,
   "deepDepth": 16,
+  "lamp": { "x": -69, "z": 40, "height": 23 },
   "spawn": { "x": 0, "z": -118, "heading": 0 },
   "whirlpool": { "x": 4, "z": 4 },
   "spawns": [

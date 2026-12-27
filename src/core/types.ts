@@ -99,10 +99,25 @@ export interface IslandConfig {
   top: number;
 }
 
-export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean } & (
+/** `breaks` names the rules in breaks.json for something that can be destroyed. */
+export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean; breaks?: string } & (
   | { kind: 'circle'; r: number }
   | { kind: 'box'; hx: number; hz: number; rot: number }
 );
+
+export interface BreakConfig {
+  health: number;
+  /** Speed at which a boat goes straight through it, and what is left of that speed. */
+  ram?: number;
+  slow?: number;
+  /** Seconds of alarm before it blows up. */
+  fuse?: number;
+  blast?: { radius: number; damage: number; shove: number; lift: number };
+  /** Burning oil left on the water. */
+  fire?: { radius: number; time: number };
+  /** Seconds until it is back. Without this it stays broken for the match. */
+  returnAfter?: number;
+}
 
 export type ItemType = 'torpedo' | 'mines' | 'harpoon' | 'shield' | 'shockwave' | 'mortar';
 
@@ -158,6 +173,8 @@ export interface MatchConfig {
   rush: { at: number; crateFactor: number };
   /** Seconds for one boat to take a zone, how much each extra boat helps, and seconds per point for a held zone. */
   zones: { captureTime: number; helper: number; pointEvery: number };
+  /** Night storm: wave height, how far boats are seen, and the searchlight that shows even divers (radians, metres). */
+  storm: { waves: number; sight: number; beamTurn: number; beamWidth: number; beamReach: number };
 }
 
 /** The sea at one moment, beyond the normal waves. */
@@ -177,12 +194,17 @@ export interface SeaState {
   marked: number;
 }
 
+export type Weather = 'day' | 'storm';
+
 export interface MapConfig {
+  id: string;
   name: string;
   radius: number;
   boundaryPush: number;
   deepDepth: number;
   spawn: { x: number; z: number; heading: number };
+  /** The searchlight that turns over the bay in a night storm. */
+  lamp: { x: number; z: number; height: number };
   /** Where the whirlpool opens. */
   whirlpool: { x: number; z: number };
   /** Places to come back after sinking. Empty means `spawn`. */
@@ -200,6 +222,9 @@ export interface GameConfig {
   sea: SeaConfig;
   combat: CombatConfig;
   match: MatchConfig;
+  breaks: Record<string, BreakConfig>;
+  /** Burning oil hurts this much, every so many seconds. */
+  fire: { damage: number; every: number };
   map: MapConfig;
 }
 
@@ -273,6 +298,8 @@ export interface BoatState {
   waved: boolean;
   /** Seconds until the whirlpool can hurt again. */
   seaGrace: number;
+  /** Seconds until burning oil can hurt again. */
+  burnGrace: number;
   /** The last enemy that did damage, or -1, and how long ago. */
   lastHitBy: number;
   lastHitAge: number;
@@ -295,7 +322,7 @@ export interface Strike { id: number; by: number; x: number; z: number; left: nu
 export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number }
 
 /** What did the damage. */
-export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave';
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire';
 
 export type SurfaceReason = 'released' | 'timeUp' | 'shallow' | 'shockwave';
 export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';
@@ -336,6 +363,10 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'shockwave' }
   | { type: 'mortarFire'; toX: number; toZ: number }
   | { type: 'thrown' }
+  // Scenery. `boat` broke it.
+  | { type: 'fuse'; piece: string }
+  | { type: 'break'; piece: string; kind: string }
+  | { type: 'mend'; piece: string }
   // The match itself. `boat` is -1.
   | { type: 'seaWarning'; kind: SeaEventKind; angle: number }
   | { type: 'seaStart'; kind: SeaEventKind }
