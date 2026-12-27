@@ -5,6 +5,7 @@ import type { BoatState, BoatType } from '../core/types';
 import type { World } from '../core/world';
 import { makeGunboat } from './gunboat';
 
+const SOOT = new THREE.Color('#0d0c0b');
 const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 /** Draws one boat: wave tilt, leaning, and the dark outline its own diver sees. */
@@ -15,6 +16,8 @@ export class BoatView {
   private readonly outlineColor = new THREE.MeshBasicMaterial({ color: '#031018', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   private readonly rimColor = new THREE.MeshBasicMaterial({ color: '#58d8ff', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   private readonly jets: THREE.MeshStandardMaterial;
+  private readonly paint: { material: THREE.MeshStandardMaterial; fresh: THREE.Color; glow: number }[];
+  private burnt = -1;
   private pitch = 0;
   private roll = 0;
   private squash = 0;
@@ -22,12 +25,13 @@ export class BoatView {
   private down = 0;
 
   /** Only the player's own boat gets the outline that shows while diving. */
-  constructor(private readonly world: World, color: string, own: boolean, readonly type: BoatType) {
+  constructor(private readonly world: World, readonly color: string, own: boolean, readonly type: BoatType) {
     this.group.add(this.body, this.outline);
     this.group.rotation.order = 'YXZ';
 
-    const { model, jets } = makeGunboat(color, own, type);
+    const { model, jets, paint } = makeGunboat(color, own, type);
     this.jets = jets;
+    this.paint = paint.map((material) => ({ material, fresh: material.color.clone(), glow: material.emissiveIntensity }));
     this.body.add(model);
     model.traverse((o) => { o.castShadow = false; });
     if (!own) return;
@@ -69,7 +73,19 @@ export class BoatView {
     this.squashSpeed -= amount;
   }
 
+  /** Blackens the paint. 0 is fresh, 1 is nearly sunk. */
+  private scorch(amount: number): void {
+    if (Math.abs(amount - this.burnt) < 0.01) return;
+    this.burnt = amount;
+    for (const p of this.paint) {
+      p.material.color.lerpColors(p.fresh, SOOT, amount * 0.72);
+      p.material.emissiveIntensity = p.glow * (1 - amount * 0.8);
+    }
+  }
+
   update(b: BoatState, time: number, dt: number, showOutline: boolean): void {
+    const { handling, boats } = this.world.config;
+    this.scorch(clamp(1 - b.health / boats[b.type].health, 0, 1) ** 1.3);
     if (b.sunk) { this.goDown(b, time, dt); return; }
     this.down = 0;
     const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
@@ -86,6 +102,10 @@ export class BoatView {
       roll = Math.atan2(at(0, 1.4) - at(0, -1.4), 2.8) + turnLean;
       if (b.boostTime > 0) pitch += 0.12;
     }
+    // Takes on water: lists to one side and sits low at the stern.
+    const harm = clamp((handling.damage.from - b.health / boats[b.type].health) / handling.damage.from, 0, 1);
+    roll += (b.id % 2 ? 1 : -1) * harm * (0.27 + 0.03 * Math.sin(time * 1.7));
+    pitch += harm * 0.075;
     if (b.divePhase === 'sinking') pitch = -0.55;
     else if (isUnder(b)) { pitch = b.divePhase === 'surfacing' && b.submerge < 0.95 ? 0.45 : 0; roll = turnLean; }
 

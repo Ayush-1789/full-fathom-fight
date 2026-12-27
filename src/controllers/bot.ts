@@ -4,8 +4,8 @@ import { hitsObstacle } from '../core/collide';
 import { isUnder, showsBubbles } from '../core/dive';
 import { clamp, seededRandom } from '../core/math';
 import { STEP, type World } from '../core/world';
-import { IDLE_INPUT, type BoatInput, type BoatState } from '../core/types';
-import type { BotSettings, BotStyleName } from '../data';
+import { IDLE_INPUT, type BoatInput, type BoatState, type ItemType } from '../core/types';
+import type { BotSettings, BotStyle, BotStyleName } from '../data';
 import type { Controller } from '../session/localSession';
 
 const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
@@ -17,6 +17,7 @@ interface Sighting { id: number; x: number; z: number; vx: number; vz: number; h
 type Plan =
   | { kind: 'roam'; x: number; z: number }
   | { kind: 'crate'; x: number; z: number }
+  | { kind: 'zone'; x: number; z: number; radius: number; turn: number }
   | { kind: 'attack'; id: number }
   | { kind: 'dodge'; heading: number };
 
@@ -48,7 +49,7 @@ export class BotController implements Controller {
   /** Below 1 when something solid is close ahead. */
   private pace = 1;
 
-  constructor(readonly boatId: number, private readonly world: World, private readonly settings: BotSettings, private readonly styleName: BotStyleName, seed: number) {
+  constructor(readonly boatId: number, private readonly world: World, private readonly settings: BotSettings, private readonly styleName: BotStyleName, seed: number, private readonly habits: Partial<BotStyle> = {}) {
     this.random = seededRandom(seed * 7349 + boatId * 9176 + 5);
     this.wobblePhase = this.random() * 100;
   }
@@ -88,7 +89,7 @@ export class BotController implements Controller {
   private look(me: BoatState): void {
     const now = this.world.time;
     for (const b of this.world.boats) {
-      if (b.id === me.id) continue;
+      if (b.id === me.id || b.team === me.team) continue;
       if (b.sunk) { this.seen.delete(b.id); continue; }
       const hidden = isUnder(b) && b.divePhase !== 'surfacing' && !showsBubbles(b, this.world.config.dive);
       if (!hidden) this.seen.set(b.id, { id: b.id, x: b.x, z: b.z, vx: b.vx, vz: b.vz, heading: b.heading, health: b.health, seen: now });
@@ -104,7 +105,7 @@ export class BotController implements Controller {
 
   private think(me: BoatState): void {
     const { settings, world, random } = this;
-    const style = settings.styles[this.styleName];
+    const style = { ...settings.styles[this.styleName], ...this.habits };
     const enemies = [...this.seen.values()].map((s) => this.guess(s));
     const range = (p: { x: number; z: number }) => Math.hypot(p.x - me.x, p.z - me.z);
     const angle = (p: { x: number; z: number }) => wrap(Math.atan2(p.x - me.x, p.z - me.z) - me.heading);
@@ -114,7 +115,7 @@ export class BotController implements Controller {
     // 1. A torpedo that is about to hit. Each one is noticed or missed once.
     let dodge: number | null = null;
     for (const t of world.torpedoes) {
-      if (t.by === me.id) continue;
+      if (!world.foe(t.by, me)) continue;
       const sin = Math.sin(t.heading), cos = Math.cos(t.heading);
       const ahead = (me.x - t.x) * sin + (me.z - t.z) * cos;
       const side = (me.x - t.x) * cos - (me.z - t.z) * sin;
@@ -124,15 +125,19 @@ export class BotController implements Controller {
     }
 
     // 2. Choose what to do
-    const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => range(a) - range(b))[0] ?? null;
+    const pull = (c: { x: number; z: number; item: ItemType }) => range(c) * (style.likes?.includes(c.item) ? 0.4 : 1);
+    const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => pull(a) - pull(b))[0] ?? null;
+    const front = style.leader ? world.standings().find((b) => b.team !== me.team) : undefined;
     const score = (s: Sighting) =>
-      range(s) * (0.6 + 0.4 * (s.health / 100)) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
+      range(s) * (0.6 + 0.4 * (s.health / 100)) - (style.weak ?? 0) * (100 - s.health) * 0.7 - (front && front.sinks > 0 && s.id === front.id ? 90 * style.leader! : 0) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
     const prey = enemies.sort((a, b) => score(a) - score(b))[0];
     if (dodge !== null) this.plan = { kind: 'dodge', heading: dodge };
     else if (this.planFor <= 0 || this.plan.kind === 'dodge' || (this.plan.kind === 'crate' && me.item) || (this.plan.kind === 'attack' && !this.seen.has(this.plan.id))) {
       this.planFor = 1.2 + random() * 1.6;
-      if (crate && range(crate) < 25 + 75 * style.crate && random() < 0.25 + style.crate * 0.7 && !(prey && range(prey) < 22)) this.plan = { kind: 'crate', x: crate.x, z: crate.z };
-      else if (prey && range(prey) < 130) this.plan = { kind: 'attack', id: prey.id };
+      const zone = this.zoneFor(me, range);
+      if (zone && !(prey && range(prey) < 30 && random() < 0.6)) this.plan = zone;
+      else if (crate && pull(crate) < 25 + 75 * style.crate && random() < 0.25 + style.crate * 0.7 && !(prey && range(prey) < 22)) this.plan = { kind: 'crate', x: crate.x, z: crate.z };
+      else if (prey && (range(prey) < 130 || front?.id === prey.id)) this.plan = { kind: 'attack', id: prey.id };
       else if (this.plan.kind !== 'roam' || range(this.plan) < 20) {
         const p = world.config.map.crates[Math.floor(random() * world.config.map.crates.length)] ?? { x: 0, z: 0 };
         this.plan = { kind: 'roam', x: p.x, z: p.z };
@@ -144,6 +149,14 @@ export class BotController implements Controller {
     let hurry = false;
     const target = this.plan.kind === 'attack' ? enemies.find((e) => e.id === this.target) : undefined;
     if (this.plan.kind === 'dodge') { want = this.plan.heading; hurry = true; }
+    else if (this.plan.kind === 'zone') {
+      // Keep moving in the zone, because a boat lying still is an easy target.
+      const { x, z, radius, turn } = this.plan, d = range(this.plan);
+      const out = Math.atan2(me.x - x, me.z - z);
+      want = d > radius * 0.75 ? out + Math.PI : out + turn * (Math.PI / 2 + (d / radius - 0.45));
+      hurry = d > 45;
+      if (d < radius && prey && range(prey) < 45) want = Math.atan2(prey.x - me.x, prey.z - me.z) + this.wobble;
+    }
     else if (this.plan.kind !== 'attack') { want = Math.atan2(this.plan.x - me.x, this.plan.z - me.z); hurry = range(this.plan) > 40; }
     else if (target) {
       const near = range(target);
@@ -214,8 +227,19 @@ export class BotController implements Controller {
     const turn = Math.abs(wrap(this.wish - me.heading));
     const fast = Math.hypot(me.vx, me.vz) > 15;
     // Drift through big turns, and let go once a boost is ready and the way is clear.
-    if (!this.drift) this.drift = hurry && fast && this.pace === 1 && turn > 0.8 && random() < 0.5;
+    if (!this.drift) this.drift = hurry && fast && this.pace === 1 && turn > 0.8 - 0.35 * (style.drift ?? 0) && random() < 0.5 + 0.4 * (style.drift ?? 0);
     else if (turn < 0.25 || !fast || this.pace < 1) this.drift = false;
+  }
+
+  /** The zone most worth going to: near, not ours yet, and not already full of friends. */
+  private zoneFor(me: BoatState, range: (p: { x: number; z: number }) => number): Plan | null {
+    let best: Plan | null = null, bestCost = 170;
+    for (const z of this.world.zones) {
+      const friends = this.world.boats.filter((b) => b.id !== me.id && b.team === me.team && !b.sunk && Math.hypot(b.x - z.x, b.z - z.z) < z.radius + 25).length;
+      const cost = range(z) + friends * 55 + (z.owner === me.team && !z.contested ? 80 : 0) + this.random() * 25;
+      if (cost < bestCost) { bestCost = cost; best = { kind: 'zone', x: z.x, z: z.z, radius: z.radius, turn: this.random() < 0.5 ? 1 : -1 }; }
+    }
+    return best;
   }
 
   private clearLine(me: BoatState, to: { x: number; z: number }): boolean {
@@ -244,7 +268,7 @@ export class BotController implements Controller {
         if (this.world.depthAt(x, z) < minDepth || hitsObstacle(map, x, z, 2.6, under ? 'divers' : 'boats')) cost += weight;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
-        if (this.world.mines.some((m) => m.by !== me.id && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
+        if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
       }
       if (cost < bestCost) { bestCost = cost; best = h; }
     }

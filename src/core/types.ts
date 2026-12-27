@@ -64,6 +64,8 @@ export interface HandlingConfig {
   hullRadius: number;
   hullOffset: number;
   draft: number;
+  /** Below this share of health a boat steers and runs worse, down to these losses at zero. */
+  damage: { from: number; turn: number; speed: number };
 }
 
 export interface WaveConfig {
@@ -131,6 +133,9 @@ export interface CombatConfig {
   creditTime: number;
 }
 
+/** Everyone alone, two teams that count sinks, or two teams that hold zones. */
+export type MatchMode = 'solo' | 'teams' | 'zones';
+
 export type SeaEventKind = 'whirlpool' | 'wave';
 
 /** Everything that depends on the match clock. Times are seconds from the start. */
@@ -151,6 +156,8 @@ export interface MatchConfig {
     face: number;
   };
   rush: { at: number; crateFactor: number };
+  /** Seconds for one boat to take a zone, how much each extra boat helps, and seconds per point for a held zone. */
+  zones: { captureTime: number; helper: number; pointEvery: number };
 }
 
 /** The sea at one moment, beyond the normal waves. */
@@ -181,6 +188,7 @@ export interface MapConfig {
   /** Places to come back after sinking. Empty means `spawn`. */
   spawns: { x: number; z: number }[];
   crates: { x: number; z: number }[];
+  zones: { id: string; name: string; x: number; z: number; radius: number }[];
   islands: IslandConfig[];
   obstacles: ObstacleConfig[];
 }
@@ -215,6 +223,8 @@ export type DivePhase = 'surface' | 'sinking' | 'under' | 'surfacing';
 /** Flat on purpose, so a snapshot is a shallow copy. Heading 0 faces +z. */
 export interface BoatState {
   id: number;
+  /** Boats of one team cannot hurt each other. In a solo match everyone has their own. */
+  team: number;
   type: BoatType;
   x: number;
   y: number;
@@ -270,6 +280,8 @@ export interface BoatState {
   ramGrace: number;
   sinks: number;
   deaths: number;
+  /** Sinks since this boat was last sunk. */
+  streak: number;
 }
 
 export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number }
@@ -308,6 +320,9 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'protected'; y: number }
   | { type: 'ram'; other: number; impact: number }
   | { type: 'sink'; by: number; cause: Cause }
+  /** `boat` has sunk `count` enemies in a row. */
+  | { type: 'streak'; count: number }
+  | { type: 'streakEnd'; by: number; count: number }
   | { type: 'respawn' }
   | { type: 'pickup'; item: ItemType }
   | { type: 'crateBack'; crate: number }
@@ -327,5 +342,7 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'seaEnd'; kind: SeaEventKind }
   | { type: 'tideFalling' }
   | { type: 'rush' }
+  | { type: 'zoneTaken'; zone: string; team: number }
+  | { type: 'zoneLost'; zone: string; team: number }
   | { type: 'matchEnd' }
 );

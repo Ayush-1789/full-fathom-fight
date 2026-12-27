@@ -5,7 +5,7 @@ import type { BoatState, GameEvent } from '../core/types';
 import type { World } from '../core/world';
 import { BoatView } from './boatView';
 import { CameraRig, type View } from './cameraRig';
-import { ROSTER } from '../data';
+import { captainColor, colorOf } from '../ui/names';
 import type { Frame } from '../session/localSession';
 import { Arsenal } from './arsenal';
 import { Effects } from './effects';
@@ -40,6 +40,8 @@ export class GameRenderer {
   enemyView = false;
   quality = 0;
   frameMs = 16;
+  /** The boat to look over the shoulder of in a replay. */
+  killer = -1;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly foam: FoamField;
@@ -120,13 +122,15 @@ export class GameRenderer {
 
   private view({ id, type }: BoatState): BoatView {
     let v = this.boats.get(id);
-    if (v && v.type !== type) {
+    // The player's own boat keeps its colours in a team.
+    const color = id === this.me ? captainColor(id) : colorOf(this.world, id);
+    if (v && (v.type !== type || v.color !== color)) {
       this.scene.remove(v.group);
       v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       v = undefined;
     }
     if (!v) {
-      v = new BoatView(this.world, ROSTER[id]?.color ?? '#888888', id === this.me, type);
+      v = new BoatView(this.world, color, id === this.me, type);
       this.boats.set(id, v);
       this.scene.add(v.group);
     }
@@ -167,18 +171,21 @@ export class GameRenderer {
     return p.z > 1 || p.z < -1 ? null : { x: (p.x * 0.5 + 0.5) * innerWidth, y: (0.5 - p.y * 0.5) * innerHeight };
   }
 
-  render(frame: Frame, dt: number, view: View): void {
-    this.watchSpeed(dt);
+  /** `real` is the time since the last picture, when the frame itself runs slower. */
+  render(frame: Frame, dt: number, view: View, real = dt): void {
+    this.watchSpeed(real);
     const { time } = frame;
     const b = frame.boats.find((o) => o.id === this.me)!;
     this.water.syncSea(this.world.config.sea);
     this.water.syncEvent(this.world.sea(time));
     const { mortar } = this.world.config.combat;
+    this.water.zones(this.world.zones);
     this.water.marks([...frame.strikes].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))
       .map((s) => ({ x: s.x, z: s.z, radius: mortar.radius, progress: 1 - s.left / mortar.delay, own: s.by === this.me })));
     for (const [id, v] of this.boats) v.group.visible = frame.boats.some((o) => o.id === id);
     for (const o of frame.boats) this.view(o).update(o, time, dt, o.id === this.me && !this.enemyView);
-    this.rig.update(b, this.world, time, dt, view);
+    if (view === 'replay') this.rig.film(b, frame.boats.find((o) => o.id === this.killer), this.world, time, dt);
+    else this.rig.update(b, this.world, time, dt, view);
     this.rig.camera.updateMatrixWorld();
     this.arsenal.update(frame, this.me, dt, this.rig.camera);
     this.effects.update(frame, this.me, dt, this.rig.camera);

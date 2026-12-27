@@ -5,7 +5,7 @@ import type { BoatState } from '../core/types';
 import type { World } from '../core/world';
 
 /** Chasing the boat, or circling it behind the menu and after a match. */
-export type View = 'play' | 'menu' | 'over';
+export type View = 'play' | 'menu' | 'over' | 'replay';
 
 /** Follows behind and above the boat, and widens with speed. */
 export class CameraRig {
@@ -31,6 +31,28 @@ export class CameraRig {
 
   snap(): void {
     this.ready = false;
+  }
+
+  /** Replay: over the shoulder of the boat that did it, looking at the one that sank. */
+  film(sunk: BoatState, by: BoatState | undefined, world: World, time: number, dt: number): void {
+    const from = by && Math.hypot(by.x - sunk.x, by.z - sunk.z) > 1 ? by : null;
+    const dx = from ? sunk.x - from.x : Math.sin(sunk.heading), dz = from ? sunk.z - from.z : Math.cos(sunk.heading), d = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz) + 0.42;
+    if (!this.ready) { this.heading = want; this.ready = true; }
+    this.heading += (Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading)) + 0.02) * (1 - Math.exp(-2.5 * dt));
+    // Far shooters are out of the picture, so the camera moves up closer to the hit.
+    const back = from ? Math.min(d, 26) + 9 : 15;
+    const x = sunk.x - Math.sin(this.heading) * back, z = sunk.z - Math.cos(this.heading) * back;
+    const y = Math.max(sunk.y + 4.2 + back * 0.1, Math.max(world.seaHeightAt(x, z, time), world.groundAt(x, z)) + 2.4);
+    this.camera.position.set(x, y, z);
+    this.camera.lookAt(sunk.x, Math.max(sunk.y, -1) + 1.2, sunk.z);
+    this.shake = Math.max(0, this.shake - dt * 2.4);
+    this.camera.position.y += Math.sin(time * 83) * this.shake ** 2 * 0.4 * this.shakeScale;
+    this.fov = 46;
+    this.camera.fov = 46;
+    this.camera.clearViewOffset();
+    this.shift = 0;
+    this.camera.updateProjectionMatrix();
   }
 
   update(b: BoatState, world: World, time: number, dt: number, view: View): void {

@@ -4,5 +4,6 @@
   "event": { "warnAt": 55, "from": 60, "to": 80, "kinds": ["whirlpool", "wave"] },
   "whirlpool": { "radius": 42, "core": 6, "pull": 19, "swirl": 13, "dip": 6.5, "ramp": 3, "damage": 9, "every": 0.5, "boostGrip": 0.15 },
   "wave": { "height": 5.6, "length": 8, "band": 62, "shove": 17, "lift": 7, "damage": 12, "face": 0.62 },
-  "rush": { "at": 150, "crateFactor": 2 }
+  "rush": { "at": 150, "crateFactor": 2 },
+  "zones": { "captureTime": 4, "helper": 0.5, "pointEvery": 2 }
 }

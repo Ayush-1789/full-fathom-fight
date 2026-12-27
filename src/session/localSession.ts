@@ -23,9 +23,11 @@ export interface Frame {
 }
 
 const MAX_LAG_STEPS = 15;
+/** Steps kept for the replay. */
+const TAPE_STEPS = 90;
 
 /** Blends two steps. A boat that came back somewhere else jumps instead of sliding there. */
-function blend(old: BoatState | undefined, now: BoatState, t: number): BoatState {
+export function blend(old: BoatState | undefined, now: BoatState, t: number): BoatState {
   if (!old || Math.hypot(old.x - now.x, old.z - now.z) > 6) return now;
   const mix = (k: 'x' | 'y' | 'z' | 'heading' | 'yawRate' | 'submerge') => lerp(old[k], now[k], t);
   return { ...now, x: mix('x'), y: mix('y'), z: mix('z'), heading: mix('heading'), yawRate: mix('yawRate'), submerge: mix('submerge') };
@@ -38,6 +40,8 @@ export class LocalSession {
    * like online, while the player's own boat stays direct.
    */
   lagMs = 0;
+  /** The last seconds of the match, for the replay. */
+  readonly tape: { frame: Frame; events: GameEvent[] }[] = [];
   private leftover = 0;
   private history: Frame[] = [];
   private late: { at: number; event: GameEvent }[] = [];
@@ -69,11 +73,14 @@ export class LocalSession {
     this.leftover += Math.min(seconds, 0.25);
     while (this.leftover >= STEP) {
       this.leftover -= STEP;
-      for (const e of this.world.step(new Map(this.controllers.map((c) => [c.boatId, c.read()])))) {
+      const stepped = this.world.step(new Map(this.controllers.map((c) => [c.boatId, c.read()])));
+      for (const e of stepped) {
         if (this.lagMs > 0 && e.boat !== this.me && e.boat >= 0) this.late.push({ at: this.world.time + this.lagMs / 1000, event: e });
         else events.push(e);
       }
       this.remember();
+      this.tape.push({ frame: this.history.at(-1)!, events: stepped });
+      if (this.tape.length > TAPE_STEPS) this.tape.shift();
     }
     while (this.late.length && this.late[0]!.at <= this.world.time) events.push(this.late.shift()!.event);
     return events;
@@ -83,6 +90,7 @@ export class LocalSession {
   reset(): void {
     this.leftover = 0;
     this.history = [];
+    this.tape.length = 0;
     this.late = [];
     this.remember();
   }

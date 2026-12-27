@@ -4,8 +4,9 @@ import { hurt, makeCrates, safestSpawn, shove, stepCrates, stepItems, stepProjec
 import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './match';
 import { isUnder, stepDive } from './dive';
 import { waterDepth } from './terrain';
+import { makeZones, stepZones, type Zone } from './zones';
 import { wavePhases, waveHeight } from './waves';
-import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo } from './types';
+import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MatchMode, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo } from './types';
 
 export const STEPS_PER_SECOND = 30;
 export const STEP = 1 / STEPS_PER_SECOND;
@@ -27,6 +28,10 @@ export class World {
   timed = false;
   /** The match has ended. Boats drift and nothing hurts any more. */
   over = false;
+  mode: MatchMode = 'solo';
+  zones: Zone[] = [];
+  /** Points of the two teams. */
+  teamScore: [number, number] = [0, 0];
   /** Counts matches, so a rematch gets a different sea event. */
   round = 0;
   plan: SeaPlan;
@@ -55,11 +60,31 @@ export class World {
   }
 
   /** Clears the water and starts the clock. */
-  startMatch(): void {
+  startMatch(mode: MatchMode = 'solo'): void {
     this.clear();
+    this.mode = mode;
+    this.zones = makeZones(this);
     this.timed = true;
     this.round++;
     this.plan = planSea(this.config.match, this.seed, this.round);
+  }
+
+  /** Whether a boat can be hurt by what `id` fires. */
+  foe(id: number, b: BoatState): boolean {
+    return b.id !== id && this.boats.find((o) => o.id === id)?.team !== b.team;
+  }
+
+  /** Boats in order: most sinks, then fewest losses. */
+  standings(): BoatState[] {
+    return [...this.boats].sort((a, b) => b.sinks - a.sinks || a.deaths - b.deaths || a.id - b.id);
+  }
+
+  /** The team in front, or -1 for a draw. In a solo match every boat is its own team. */
+  leader(): number {
+    if (this.mode === 'solo') return this.standings()[0]?.team ?? -1;
+    const lost = (team: number) => this.boats.reduce((n, b) => n + (b.team === team ? b.deaths : 0), 0);
+    const ahead = Math.floor(this.teamScore[0]) - Math.floor(this.teamScore[1]) || lost(1) - lost(0);
+    return ahead > 0 ? 0 : ahead < 0 ? 1 : -1;
   }
 
   /** Tide, whirlpool and giant wave at a moment. */
@@ -90,16 +115,16 @@ export class World {
   }
 
   /** Adds a boat, or puts an existing one back as new. */
-  addBoat(id: number, type: BoatType, at = this.config.map.spawn): BoatState {
+  addBoat(id: number, type: BoatType, at = this.config.map.spawn, team = this.boats.find((b) => b.id === id)?.team ?? id): BoatState {
     const { x, z, heading } = at;
     const boat: BoatState = {
-      id, type, x, y: 0, z, vx: 0, vy: 0, vz: 0, heading, yawRate: 0,
+      id, team, type, x, y: 0, z, vx: 0, vy: 0, vz: 0, heading, yawRate: 0,
       airborne: false, airTime: 0, waterTime: 0,
       drifting: false, driftDir: 0, driftCharge: 0, boostTime: 0, boostPower: 0,
       divePhase: 'surface', phaseTime: 0, underTime: 0, underDistance: 0, submerge: 0,
       diveCooldown: 0, diveArmed: true, diveHeld: false,
       health: this.config.boats[type].health, sunk: false, respawnIn: 0, safeFor: 0, reload: 0,
-      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0,
+      item: null, itemHeld: false, shield: 0, waved: false, seaGrace: 0, lastHitBy: -1, lastHitAge: 0, ramGrace: 0, sinks: 0, deaths: 0, streak: 0,
     };
     boat.y = this.rideHeight(boat);
     const i = this.boats.findIndex((b) => b.id === id);
@@ -116,6 +141,9 @@ export class World {
   /** Clears the water for a new fight without a timer. */
   clear(): void {
     this.timed = this.over = false;
+    this.mode = 'solo';
+    this.zones = [];
+    this.teamScore = [0, 0];
     this.startTick = this.tick;
     this.seaAt = -1;
     this.harpoons = [];
@@ -172,6 +200,7 @@ export class World {
     stepRams(this, events);
     stepProjectiles(this, STEP, events);
     stepCrates(this, STEP, events);
+    if (!this.over) stepZones(this, STEP, events);
     return events;
   }
 

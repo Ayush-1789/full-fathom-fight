@@ -36,6 +36,7 @@ export class Effects {
 
   /** Forgets where boats were, so a new fight draws no wake across the bay. */
   reset(): void {
+    this.particles.clear();
     this.trails.clear();
     this.ripples.length = this.rings.length = 0;
   }
@@ -382,6 +383,8 @@ export class Effects {
 
     const hurt = 1 - b.health / boats[b.type].health;
     if (hurt > 0.5) this.burn(b, (hurt - 0.4) / 0.6);
+    // Broken cables spark now and then.
+    if (hurt > 0.55 && Math.random() < (hurt - 0.5) * 0.035) for (let i = 0; i < 7; i++) emit(Look.Spark, -1 + rnd(1.5), rnd(0.7), 1.3, rnd(4), 2 + Math.random() * 3, 0.8, 0.04, 0.4, { color: HOT });
 
     const flame = b.boostTime > 0;
     const color = (flame ? b.boostPower > handling.boostSmall : b.driftCharge >= handling.driftLargeCharge) ? HOT : COLD;

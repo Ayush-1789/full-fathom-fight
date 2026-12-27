@@ -25,7 +25,13 @@ The public site is the content of `dist/` on the `gh-pages` branch. To update it
 
 ## A match
 
-Most sinks wins, and fewest losses breaks a tie. If the sea finishes a boat, the last captain who hit it within 8 seconds gets the point.
+| Kind | How to win |
+| --- | --- |
+| Free for all | Most sinks |
+| Team fight, 4 against 4 | Most sinks together |
+| Capture, 4 against 4 | Hold the lighthouse, pier and fort zones. Each one gives a point every 2 seconds. A boat on the surface takes a zone in 4 seconds, two boats are faster, and divers do not count |
+
+Fewest losses breaks a tie. Boats of one team cannot hurt each other. If the sea finishes a boat, the last captain who hit it within 8 seconds gets the point.
 
 | Time played | What happens |
 | --- | --- |
@@ -40,7 +46,23 @@ Most sinks wins, and fewest losses breaks a tie. If the sea finishes a boat, the
 | Corsair | 100 | A bit of everything |
 | Bulwark | 130 | Ramming and taking hits |
 
+Below half health a boat smokes, leans, turns slower and loses some speed. After you are sunk, a short replay shows how it happened. Fire skips it.
+
 Crates hold a torpedo, mines, a harpoon, a shield, a shockwave or a mortar.
+
+## The captains
+
+| Captain | Usual boat | Habit |
+| --- | --- | --- |
+| Viper | Corsair | Strikes from below |
+| Kraken | Bulwark | Drags boats in close |
+| Hammer | Bulwark | Rams first, shoots later |
+| Reaper | Corsair | Hunts whoever is in the lead |
+| Ghost | Dart | Finishes off damaged boats |
+| Tempest | Dart | Makes fast passes and never sits still |
+| Anvil | Bulwark | Fills the water with mines and mortar shells |
+
+Their habits are numbers in `src/data/roster.json`.
 
 ## Controls
 
@@ -64,10 +86,10 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 | --- | --- |
 | `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide and sea events, `bots.json` the bots |
 | `src/core` | The game rules. No graphics, browser or network code |
-| `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, and can fake internet lag |
+| `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, records the replay, and can fake internet lag |
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |
 | `src/render` | Three.js drawing. Reads the core and never changes it |
 | `src/ui`, `src/audio` | Menus, HUD, vibration, tuning panel, sound and music |
-| `tests` | Tests for combat, matches, sea events, bots, controls, the tutorial, diving, driving and the code rules |
+| `tests` | Tests for combat, matches, teams, the replay, sea events, bots, controls, the tutorial, diving, driving and the code rules |
 
 The wave formula exists twice: `src/core/waves.ts` for the rules and `src/render/water.ts` for the picture. The whirlpool and giant wave do too, in `src/core/match.ts`. Change both together.

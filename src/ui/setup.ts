@@ -1,6 +1,7 @@
-import type { BoatType, GameConfig } from '../core/types';
-import { ROSTER } from '../data';
+import type { BoatType, GameConfig, MatchMode } from '../core/types';
 import type { World } from '../core/world';
+import { ROSTER, TEAMS } from '../data';
+import { colorOf, nameOf } from './names';
 
 const get = (id: string) => document.getElementById(id)!;
 const STORE = 'full-fathom-fight-match';
@@ -10,6 +11,11 @@ export const BOATS: Record<BoatType, { name: string; line: string }> = {
   balanced: { name: 'Corsair', line: 'Good at everything.' },
   heavy: { name: 'Bulwark', line: 'Slow and tough. Rams hardest.' },
 };
+export const MODES: Record<MatchMode, { name: string; line: string; goal: string }> = {
+  solo: { name: 'Free for all', line: 'Everyone alone. Most sinks wins.', goal: 'Most sinks wins' },
+  teams: { name: 'Team fight', line: 'Four against four. Most sinks together wins.', goal: 'Your team is blue. Sink the reds' },
+  zones: { name: 'Capture', line: 'Four against four. Hold the marked zones to score.', goal: 'Your team is blue. Sail into the rings to take them' },
+};
 
 const make = (tag: string, className: string, text = '') => {
   const e = document.createElement(tag);
@@ -18,64 +24,80 @@ const make = (tag: string, className: string, text = '') => {
   return e;
 };
 
-/** The screen before a match, where the player picks a boat. The boat itself shows behind it. */
+interface Choice { boat: BoatType; mode: MatchMode }
+
+/** The screen before a match: how to fight and in which boat. The boat itself shows behind it. */
 export class Setup {
-  boat: BoatType = 'balanced';
+  readonly choice: Choice = { boat: 'balanced', mode: 'solo' };
 
-  constructor(config: GameConfig, private readonly onBoat: (type: BoatType) => void) {
+  constructor(private readonly config: GameConfig, private readonly onChange: (choice: Choice) => void) {
     try {
-      const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as { boat?: BoatType };
-      if (saved.boat && saved.boat in BOATS) this.boat = saved.boat;
+      const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Choice>;
+      if (saved.boat && saved.boat in BOATS) this.choice.boat = saved.boat;
+      if (saved.mode && saved.mode in MODES) this.choice.mode = saved.mode;
     } catch { /* The defaults are fine. */ }
-
-    const list = get('boats'), all = Object.values(config.boats);
-    const most = (k: 'health' | 'topSpeed' | 'turnRate' | 'ramDamage' | 'maxDiveTime') => Math.max(...all.map((b) => b[k]));
-    for (const type of Object.keys(BOATS) as BoatType[]) {
-      const stats = config.boats[type], card = make('button', 'choice') as HTMLButtonElement;
-      card.dataset.value = type;
-      card.append(make('b', '', BOATS[type].name), make('span', '', BOATS[type].line));
-      const bars = make('div', 'stats');
-      for (const [label, k] of [['Speed', 'topSpeed'], ['Turning', 'turnRate'], ['Hull', 'health'], ['Ram', 'ramDamage'], ['Dive', 'maxDiveTime']] as const) {
-        const bar = make('div', 'bar'), fill = make('i', '');
-        // Stretched, because small differences in these numbers feel large on the water.
-        fill.style.transform = `scaleX(${Math.max(0.12, 1 - (1 - stats[k] / most(k)) * 1.9)})`;
-        bar.append(fill);
-        bars.append(make('span', '', label), bar);
-      }
-      card.append(bars);
-      card.addEventListener('click', () => { this.boat = type; this.save(); this.show(); this.onBoat(type); });
-      list.append(card);
+    this.row('modes', 'mode', MODES);
+    this.row('boats', 'boat', BOATS);
+    for (const [label] of STATS) {
+      const bar = make('div', 'bar');
+      bar.append(make('i', ''));
+      get('boat-stats').append(make('span', '', label), bar);
     }
     this.show();
   }
 
-  private save(): void {
-    try { localStorage.setItem(STORE, JSON.stringify({ boat: this.boat })); } catch { /* Not saved. */ }
+  private row<K extends keyof Choice>(id: string, key: K, options: Record<Choice[K], { name: string }>): void {
+    for (const value of Object.keys(options) as Choice[K][]) {
+      const b = make('button', '', options[value].name);
+      b.dataset.value = value;
+      b.addEventListener('click', () => {
+        this.choice[key] = value;
+        try { localStorage.setItem(STORE, JSON.stringify(this.choice)); } catch { /* Not saved. */ }
+        this.show();
+        this.onChange(this.choice);
+      });
+      get(id).append(b);
+    }
   }
 
   private show(): void {
-    for (const c of get('boats').children as unknown as HTMLElement[]) c.setAttribute('aria-pressed', String(c.dataset.value === this.boat));
+    const { boat, mode } = this.choice, { boats } = this.config;
+    for (const [id, value] of [['modes', mode], ['boats', boat]] as const) {
+      for (const b of get(id).children as unknown as HTMLElement[]) b.setAttribute('aria-pressed', String(b.dataset.value === value));
+    }
+    get('mode-line').textContent = MODES[mode].line;
+    get('boat-line').textContent = BOATS[boat].line;
+    const fills = get('boat-stats').querySelectorAll<HTMLElement>('i');
+    STATS.forEach(([, k], i) => {
+      const most = Math.max(...Object.values(boats).map((b) => b[k]));
+      // Stretched, because small differences in these numbers feel large on the water.
+      fills[i]!.style.transform = `scaleX(${Math.max(0.12, 1 - (1 - boats[boat][k] / most) * 1.9)})`;
+    });
   }
 }
+const STATS = [['Speed', 'topSpeed'], ['Turning', 'turnRate'], ['Hull', 'health'], ['Ram', 'ramDamage'], ['Dive', 'maxDiveTime']] as const;
 
-/** Order on the scoreboard: most sinks, then fewest losses. */
-export function standings(world: World) {
-  return [...world.boats].sort((a, b) => b.sinks - a.sinks || a.deaths - b.deaths || a.id - b.id);
-}
-
-/** Fills the results at the end of a match. */
+/** Fills the results at the end of a match. Returns whether the player won. */
 export function showResults(world: World, me: number): boolean {
-  const order = standings(world), place = order.findIndex((b) => b.id === me) + 1;
-  const best = order[0]!;
-  get('over-title').textContent = place === 1 ? 'You won' : `${ROSTER[best.id]!.name} won`;
-  const word = ['', '1st', '2nd', '3rd'][place] ?? `${place}th`;
-  get('over-line').textContent = place === 1 ? 'The bay is yours.' : `You came ${word} of ${order.length}.`;
+  const order = world.standings(), own = world.boats.find((b) => b.id === me)!;
+  const ahead = world.leader(), won = ahead === own.team;
+  const place = order.indexOf(own) + 1;
+  if (world.mode === 'solo') {
+    get('over-title').textContent = won ? 'You won' : `${nameOf(order[0]!.id)} won`;
+    const word = ['', '1st', '2nd', '3rd'][place] ?? `${place}th`;
+    get('over-line').textContent = won ? 'The bay is yours.' : `You came ${word} of ${order.length}.`;
+  } else {
+    const [a, b] = world.teamScore.map(Math.floor) as [number, number];
+    get('over-title').textContent = ahead < 0 ? 'A draw' : won ? 'Your team won' : `${TEAMS[ahead]!.name} team won`;
+    get('over-line').textContent = `Blue ${a}, Red ${b}${a === b && ahead >= 0 ? '. Fewer boats lost decided it' : ''}`;
+    order.sort((p, q) => p.team - q.team);
+  }
   const rows = order.map((b, i) => {
     const row = make('tr', b.id === me ? 'me' : ''), who = make('td', 'who', ROSTER[b.id]!.name);
-    who.style.setProperty('--c', ROSTER[b.id]!.color);
-    row.append(make('td', '', String(i + 1)), who, make('td', 'dim', BOATS[b.type].name), make('td', 'num', String(b.sinks)), make('td', 'num', String(b.deaths)));
+    who.style.setProperty('--c', colorOf(world, b.id));
+    row.append(make('td', '', world.mode === 'solo' ? String(i + 1) : ''), who, make('td', 'dim', BOATS[b.type].name), make('td', 'num', String(b.sinks)), make('td', 'num', String(b.deaths)));
     return row;
   });
   get('over-rows').replaceChildren(...rows);
-  return place === 1;
+  return won;
 }

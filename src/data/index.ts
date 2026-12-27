@@ -8,14 +8,43 @@ import match from './match.json';
 import bots from './bots.json';
 import roster from './roster.json';
 import practiceBay from './map-practice-bay.json';
-import type { GameConfig } from '../core/types';
+import type { BoatType, GameConfig, ItemType } from '../core/types';
 
 export type BotStyleName = keyof typeof bots.styles;
-export type BotSettings = typeof bots;
+
+/** What a bot tends to do. Most values run from 0 to 1. */
+export interface BotStyle {
+  ram: number;
+  crate: number;
+  dive: number;
+  ambush: number;
+  /** Metres it likes to keep from its target. */
+  keep: number;
+  /** How much it goes for the boat with the most sinks. */
+  leader?: number;
+  /** How much it goes for damaged boats. */
+  weak?: number;
+  /** How much it drifts instead of turning normally. */
+  drift?: number;
+  /** Weapons it goes out of its way for. */
+  likes?: ItemType[];
+}
+export type BotSettings = Omit<typeof bots, 'styles'> & { styles: Record<BotStyleName, BotStyle> };
 export const loadBotSettings = (): BotSettings => JSON.parse(JSON.stringify(bots)) as BotSettings;
 
 /** Names and hull colours. The player is first. */
-export const ROSTER = roster as readonly { name: string; color: string; style?: BotStyleName }[];
+export interface Captain {
+  name: string;
+  color: string;
+  style?: BotStyleName;
+  /** The boat it usually takes. */
+  boat?: BoatType;
+  /** What it is known for, after its name: "Viper strikes from below". */
+  line?: string;
+  habits?: Partial<BotStyle>;
+}
+export const ROSTER = roster as readonly Captain[];
+export const TEAMS = [{ name: 'Blue', color: '#2f8fe0' }, { name: 'Red', color: '#d5392f' }] as const;
 
 /** A fresh copy, so live tuning never changes the originals. */
 export function loadGameConfig(): GameConfig {

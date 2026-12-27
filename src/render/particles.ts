@@ -120,6 +120,10 @@ export class Particles {
     this.mesh.renderOrder = 5;
   }
 
+  clear(): void {
+    this.live.length = 0;
+  }
+
   spawn(o: ParticleOptions): void {
     if (this.live.length >= MAX || (this.density < 1 && Math.random() > this.density)) return;
     this.live.push({ gravity: 14, drag: 0.6, grow: 0, alpha: 1, color: WATER, floor: -99, ...o, age: 0, spin: Math.random() * 6.283 });

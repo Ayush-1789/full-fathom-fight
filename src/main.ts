@@ -12,13 +12,14 @@ import { World } from './core/world';
 import { loadBotSettings, loadGameConfig } from './data';
 import { GameRenderer } from './render/gameRenderer';
 import { LocalSession } from './session/localSession';
+import { Replay } from './session/replay';
 import { Skirmish } from './session/skirmish';
 import { Tutorial } from './session/tutorial';
 import { Coach } from './ui/coach';
 import { ControlsScreen } from './ui/controlsScreen';
 import { Haptics } from './ui/haptics';
 import { Hud } from './ui/hud';
-import { Setup, showResults } from './ui/setup';
+import { MODES, Setup, showResults } from './ui/setup';
 import { TuningPanel } from './ui/tuningPanel';
 
 const PLAYER = 0;
@@ -38,8 +39,12 @@ const session = new LocalSession(world, [player], PLAYER);
 const skirmish = new Skirmish(world, session, player, loadBotSettings());
 /** Set while the tutorial runs in place of a fight. */
 let tutorial: Tutorial | null = null;
-const setup = new Setup(config, (type) => skirmish.choose(type));
-skirmish.type = setup.boat;
+const setup = new Setup(config, ({ boat, mode }) => { skirmish.mode = mode; skirmish.choose(boat); });
+skirmish.type = setup.choice.boat;
+skirmish.mode = setup.choice.mode;
+const replay = new Replay();
+/** When the player's boat went down, until its replay has started. */
+let sunkAt: { time: number; by: number } | null = null;
 // Bots fight behind the title until the player joins.
 skirmish.restart(true);
 const renderer = new GameRenderer(el('game'), world, PLAYER, touch.on && Math.min(screen.width, screen.height) < 600);
@@ -79,8 +84,10 @@ async function goFullScreen(): Promise<void> {
 function begin(kind: 'fight' | 'tutorial'): void {
   tutorial = kind === 'tutorial' ? new Tutorial(world, session, player) : null;
   if (tutorial) tutorial.start(); else skirmish.restart();
+  endReplay();
   renderer.reset();
   hud.reset();
+  if (!tutorial) hud.say(MODES[world.mode].goal, 3);
   void sound.start();
   void goFullScreen();
   setMode('playing');
@@ -89,6 +96,7 @@ function begin(kind: 'fight' | 'tutorial'): void {
 function toMenu(): void {
   tutorial = null;
   skirmish.restart(true);
+  endReplay();
   renderer.reset();
   hud.reset();
   setMode('title');
@@ -190,6 +198,34 @@ function roar(b: { x: number; z: number }, time: number): number {
   return s.giant * Math.max(0, 1 - Math.abs(b.x * s.dirX + b.z * s.dirZ - s.front) / 90);
 }
 
+function endReplay(): void {
+  sunkAt = null;
+  if (!document.body.classList.contains('replay')) return;
+  replay.stop();
+  document.body.classList.remove('replay');
+  renderer.reset();
+}
+
+/** Half a second after going down, shows how it happened until the boat comes back. */
+function runReplay(boat: { sunk: boolean; respawnIn: number }): void {
+  if (sunkAt && boat.sunk && world.time > sunkAt.time + 0.55 && !world.over) {
+    replay.start(session, sunkAt.time, sunkAt.by, boat.respawnIn + 0.15);
+    sunkAt = null;
+    if (replay.running) {
+      renderer.killer = replay.killer;
+      renderer.reset();
+      document.body.classList.add('replay');
+      skipHeld = true;
+    }
+  }
+  if (!document.body.classList.contains('replay')) return;
+  // Firing skips it, once the button has been let go.
+  const fire = player.wantsFire();
+  if (!fire) skipHeld = false;
+  if (!replay.running || !boat.sunk || world.over || (fire && !skipHeld)) endReplay();
+}
+let skipHeld = false;
+
 let last = performance.now();
 let wasCooling = false;
 function frame(now: number): void {
@@ -202,11 +238,19 @@ function frame(now: number): void {
   const events = session.advance(dt);
   const view = session.frame();
   const boat = view.boats.find((b) => b.id === PLAYER)!;
+  if (mode === 'playing' && !tutorial) for (const e of events) if (e.type === 'sink' && e.boat === PLAYER) sunkAt = { time: world.time, by: e.by };
+  if (!menu) runReplay(boat);
+  const film = document.body.classList.contains('replay') && replay.running ? replay.next(dt) : null;
+  for (const e of film?.events ?? []) {
+    renderer.onEvent(e, film!.frame);
+    sound.onEvent(e, film!.frame.boats.find((b) => b.id === PLAYER)!, renderer.rig.facing);
+  }
   for (const e of events) {
-    renderer.onEvent(e, view);
+    if (!film) renderer.onEvent(e, view);
     if (menu) continue;
     if (mode === 'playing') haptics.onEvent(e);
-    sound.onEvent(e, boat, renderer.rig.facing);
+    // The live fight goes on in silence during a replay, except for news about the match.
+    if (!film || e.boat === -1) sound.onEvent(e, boat, renderer.rig.facing);
     hud.onEvent(e, view);
     panel?.onEvent(e);
   }
@@ -220,11 +264,12 @@ function frame(now: number): void {
   if (wasCooling && !cooling) sound.diveReady();
   wasCooling = cooling;
 
-  renderer.render(view, dt, mode === 'over' ? 'over' : menu ? 'menu' : 'play');
+  if (film) renderer.render(film.frame, film.dt, 'replay', dt);
+  else renderer.render(view, dt, mode === 'over' ? 'over' : menu ? 'menu' : 'play');
   // After the camera has moved, so names and arrows stay on their boats.
   const torpedo = mode === 'playing' ? hud.update(view, dt) : null;
   hud.guide(view, tutorial?.guide() ?? null);
-  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time));
+  sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health);
 }
 
 void renderer.load().finally(() => {
@@ -233,4 +278,4 @@ void renderer.load().finally(() => {
 });
 
 // Lets tests and the browser console look at the running game.
-if (import.meta.env.DEV) Object.assign(window, { game: { world, session, skirmish, renderer, config, bindings, touch, player, get tutorial() { return tutorial; } } });
+if (import.meta.env.DEV) Object.assign(window, { game: { replay, world, session, skirmish, renderer, config, bindings, touch, player, get tutorial() { return tutorial; } } });

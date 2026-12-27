@@ -3,7 +3,9 @@ import type { BoatType } from '../core/types';
 import { glow, texture } from './materials';
 import { Builder, frustum, loft } from './shapes';
 
-export interface Gunboat { model: THREE.Group; jets: THREE.MeshStandardMaterial }
+export interface Gunboat { model: THREE.Group; jets: THREE.MeshStandardMaterial   /** Painted parts, which burn black as the boat takes damage. */
+  paint: THREE.MeshStandardMaterial[];
+}
 
 /** Materials that look the same on every boat. */
 let common: ReturnType<typeof makeCommon> | null = null;
@@ -213,16 +215,15 @@ export function makeGunboat(accent: string, own: boolean, type: BoatType): Gunbo
   const tone = new THREE.Color(accent).getHSL({ h: 0, s: 0, l: 0 });
   const paint = own ? new THREE.Color('#59666f')
     : new THREE.Color('#3f4a53').lerp(new THREE.Color().setHSL(tone.h, tone.s * 0.72, 0.13 + tone.l * 0.17), 0.62);
-  const model = b.build({
-    ...common,
+  const skin = {
     hull: new THREE.MeshStandardMaterial({
       color: paint, metalness: 0.15, roughness: 0.6, map: texture('painted_steel_diff', true),
       normalMap: texture('painted_steel_nor', false), normalScale: new THREE.Vector2(0.6, 0.6),
     }),
     accent: new THREE.MeshStandardMaterial({ color: accent, metalness: 0.1, roughness: 0.45, emissive: accent, emissiveIntensity: 0.3 }),
     deck2: new THREE.MeshStandardMaterial({ color: accent, roughness: 0.7 }),
-    jet: jets,
-  });
+  };
+  const model = b.build({ ...common, ...skin, jet: jets });
   model.scale.set(...SIZE[type]);
-  return { model, jets };
+  return { model, jets, paint: ['hull', 'accent', 'deck2'].map((k) => skin[k as 'hull' | 'accent' | 'deck2']) };
 }

@@ -12,6 +12,8 @@ const MAX_RINGS = 10;
 const SHADOWS = 4;
 /** Circles where mortar shells will land. */
 const MARKS = 6;
+/** Circles of the zones that teams fight over. */
+const ZONES = 3;
 
 export interface Shadow { x: number; z: number; heading: number; strength: number; size: number }
 
@@ -171,7 +173,7 @@ export class Water {
       transparent: true,
       // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 400,
-      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS },
+      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS, ZONES },
       uniforms: {
         uTime: { value: 0 },
         uWaveA: { value: sea.waves.map(() => new THREE.Vector4()) },
@@ -189,6 +191,7 @@ export class Water {
         // Whirlpool: middle, strength, size of the dip. Giant wave: direction, crest, strength, then offset, height, length and band.
         uWhirl: { value: new THREE.Vector4() }, uWhirlR: { value: new THREE.Vector2() },
         uGiant: { value: new THREE.Vector4() }, uGiantB: { value: new THREE.Vector4() }, uPath: { value: 0 },
+        uZones: { value: Array.from({ length: ZONES }, () => new THREE.Vector4()) }, uZoneOwner: { value: new Array<number>(ZONES).fill(0) },
         uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
@@ -225,7 +228,7 @@ export class Water {
         }`,
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
-        uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS];
+        uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
         uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
@@ -329,6 +332,21 @@ export class Water {
             mark *= .35 + .65 * smoothstep(.25, .6, mat + soft * .3);
             col = mix(col, vec3(1., .42, .10), mark * uPath * .4 * smoothstep(260., 90., dist));
           }
+          for (int i = 0; i < ZONES; i++) {
+            // A held zone has a full ring in the team colour. While it is being taken, the ring fills up around it.
+            vec4 g = uZones[i];
+            if (g.z <= 0.) continue;
+            vec2 zp = p - g.xy;
+            float d = length(zp);
+            if (d > g.z + 2.) continue;
+            vec3 team = g.w > 0. ? vec3(.05, .42, 1.2) : vec3(1.25, .10, .05);
+            float turn = atan(zp.x, zp.y) / 6.28318 + .5;
+            float filled = step(turn, abs(g.w));
+            float ring = smoothstep(1.1, .5, abs(d - g.z));
+            float broken = .45 + .55 * smoothstep(.2, .55, mat + soft * .3);
+            col = mix(col, mix(vec3(.78, .84, .88), team, filled), ring * broken * .85);
+            if (abs(uZoneOwner[i]) > .5) col = mix(col, uZoneOwner[i] > 0. ? vec3(.05, .42, 1.2) : vec3(1.25, .10, .05), .10 * smoothstep(g.z * .2, g.z, d) * step(d, g.z));
+          }
           for (int i = 0; i < MARKS; i++) {
             // Mortar: a red circle that fills up as the shell comes down. Your own is blue.
             vec4 g = uMarks[i];
@@ -384,6 +402,15 @@ export class Water {
     const want = s.marked && s.front !== 0 ? 1 : 0;
     u.uPath!.value += (want - u.uPath!.value) * 0.06;
     if (u.uPath!.value < 0.01) u.uPath!.value = 0;
+  }
+
+  zones(list: readonly { x: number; z: number; radius: number; hold: number; owner: number }[]): void {
+    const u = this.mesh.material.uniforms;
+    for (let i = 0; i < ZONES; i++) {
+      const z = list[i];
+      (u.uZones!.value as THREE.Vector4[])[i]!.set(z?.x ?? 0, z?.z ?? 0, z?.radius ?? 0, z?.hold ?? 0);
+      (u.uZoneOwner!.value as number[])[i] = z?.owner === 0 ? 1 : z?.owner === 1 ? -1 : 0;
+    }
   }
 
   /** Where shells will land. `progress` runs from 0 to 1. */

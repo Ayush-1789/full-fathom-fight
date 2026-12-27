@@ -4,8 +4,9 @@ import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
 import type { BoatState, Cause, GameEvent, ItemType } from '../core/types';
 import type { World } from '../core/world';
-import { ROSTER } from '../data';
-import { standings } from './setup';
+import { STREAK } from '../core/combat';
+import { ROSTER, TEAMS } from '../data';
+import { colorOf, nameOf } from './names';
 import { ITEM_ICONS } from '../render/arsenal';
 import type { GameRenderer } from '../render/gameRenderer';
 import type { Frame } from '../session/localSession';
@@ -22,10 +23,10 @@ const make = (className: string, parent: HTMLElement) => {
   parent.append(e);
   return e;
 };
-const nameOf = (id: number) => ROSTER[id]?.name ?? 'The sea';
-const colorOf = (id: number) => ROSTER[id]?.color ?? '#a3b0bb';
+const STREAKS = ['', '', 'Two in a row', 'Three in a row', 'Rampage', 'Unstoppable', 'Nobody is safe'];
+const streakName = (n: number) => STREAKS[n] ?? `Terror of the bay, ${n} in a row`;
 
-interface Label { box: HTMLElement; bar: HTMLElement }
+interface Label { box: HTMLElement; bar: HTMLElement; streak: HTMLElement }
 
 /** Everything on top of the picture. Plain HTML, and it only reads from the core. */
 export class Hud {
@@ -51,6 +52,8 @@ export class Hud {
   private readonly sunk = get('sunk');
   private readonly sunkBy = get('sunk-by');
   private readonly sunkIn = get('sunk-in');
+  private readonly sunkHow = get('sunk-how');
+  private readonly zoneMarks: HTMLElement[] = [];
   private readonly guideBox = get('guide');
   private readonly guideArrow = this.guideBox.querySelector('i')!;
   private readonly guideText = this.guideBox.querySelector('span')!;
@@ -102,10 +105,14 @@ export class Hud {
     if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
     if (e.type === 'seaWarning') this.say(e.kind === 'whirlpool' ? 'Whirlpool forming in the middle' : 'Giant wave coming. Point your bow at it', 3.2);
     if (e.type === 'tideFalling') this.say('The tide is falling. Watch the sandbars', 2.6);
+    if (e.type === 'zoneTaken' || e.type === 'zoneLost') this.zoneNews(e);
+    if (e.type === 'streak' && e.count >= STREAK && e.boat !== this.me) this.addRow(e.boat, `has sunk ${e.count} in a row`);
+    if (e.type === 'streakEnd' && e.by === this.me) this.say(`Ended ${nameOf(e.boat)}'s streak of ${e.count}`, 1.8);
     if (e.type === 'rush') this.say('Final rush. Crates return twice as fast', 2.6);
     if (e.type === 'harpoonHit' && e.by === this.me) this.say(`Hooked ${nameOf(e.boat)}`);
     if (e.boat !== this.me) return;
     if (e.type === 'harpoonHit') this.say('Hooked. Boost or dive to break free', 2);
+    if (e.type === 'streak') this.say(streakName(e.count), 1.8);
     if (e.type === 'thrown') this.say('Thrown by the wave');
     if (e.type === 'diveStart') this.divedAt = this.world.time;
     if (e.type === 'foamWarning' && e.reason === 'released' && this.world.time - this.divedAt < 0.65 && this.tapHint()) this.say('Hold the dive button to stay under', 2.2);
@@ -114,26 +121,59 @@ export class Hud {
       const from = frame.boats.find((b) => b.id === e.by);
       if (from) this.hurts.push({ el: make('hurt', this.arrowBox), x: from.x, z: from.z, left: 1.2 });
     }
-    if (e.type === 'sink') this.sunkBy.textContent = e.by >= 0 ? `Sunk by ${nameOf(e.by)}` : 'Sunk';
+    if (e.type === 'sink') {
+      const how = CAUSES[e.cause], line = ROSTER[e.by]?.line;
+      this.sunkBy.textContent = e.by >= 0 ? `Sunk by ${nameOf(e.by)} (${how})` : `Sunk (${how})`;
+      this.sunkHow.textContent = line ? `${nameOf(e.by)} ${line}` : '';
+    }
     if (e.type === 'pickup') this.say(ITEM_NAMES[e.item]);
     if (e.type === 'diveDenied') this.say(e.reason === 'shallow' ? 'Too shallow to dive' : 'Dive recharging');
     if (e.type === 'foamWarning' && e.reason === 'shallow') this.say('Shallow water. Surfacing');
     if (e.type === 'boost') this.say(e.level === 2 ? 'Full boost' : 'Boost');
   }
 
+  private name(id: number): HTMLElement {
+    const s = document.createElement('b');
+    s.textContent = nameOf(id);
+    s.style.setProperty('--c', colorOf(this.world, id));
+    return s;
+  }
+
   private addSink(boat: number, by: number, cause: Cause): void {
+    if (by >= 0) this.addRow(by, 'sank', boat, `(${CAUSES[cause]})`);
+    else this.addRow(boat, `sank (${CAUSES[cause]})`);
+  }
+
+  private addRow(who: number, did: string, whom = -1, how = ''): void {
     const row = make('row', this.feed);
-    if (boat === this.me || by === this.me) row.classList.add('mine');
-    const name = (id: number) => {
-      const s = document.createElement('b');
-      s.textContent = nameOf(id);
-      s.style.setProperty('--c', colorOf(id));
-      return s;
-    };
-    if (by >= 0) row.append(name(by), ` sank `, name(boat), ` (${CAUSES[cause]})`);
-    else row.append(name(boat), ` sank (${CAUSES[cause]})`);
+    if (who === this.me || whom === this.me) row.classList.add('mine');
+    row.append(this.name(who), ` ${did} `);
+    if (whom >= 0) row.append(this.name(whom), ` ${how}`);
     while (this.feed.children.length > 4) this.feed.firstElementChild!.remove();
     setTimeout(() => row.remove(), 6000);
+  }
+
+  private zoneNews(e: { type: 'zoneTaken' | 'zoneLost'; zone: string; team: number }): void {
+    const zone = this.world.zones.find((z) => z.id === e.zone)?.name ?? '';
+    const ours = e.team === this.world.boats.find((b) => b.id === this.me)?.team;
+    if (e.type === 'zoneTaken') this.say(`${ours ? 'We took' : 'Red took'} the ${zone.toLowerCase()}`, 1.6);
+    else if (ours) this.say(`We lost the ${zone.toLowerCase()}`, 1.6);
+  }
+
+  /** Names over the zones, with their distance. */
+  private zones(b: BoatState): void {
+    this.world.zones.forEach((z, i) => {
+      const e = (this.zoneMarks[i] ??= make('zone', this.labelBox));
+      const p = this.renderer.project(z.x, 9, z.z);
+      e.hidden = !p || p.x < 30 || p.x > innerWidth - 30;
+      if (!p || e.hidden) return;
+      e.style.setProperty('--c', TEAMS[z.owner]?.color ?? '#e9eef2');
+      const d = Math.hypot(z.x - b.x, z.z - b.z);
+      const text = d < z.radius ? (z.contested ? `${z.name}: contested` : z.name) : `${z.name} ${Math.round(d)} m`;
+      if (e.textContent !== text) e.textContent = text;
+      e.style.transform = `translate(${p.x.toFixed(1)}px, ${clamp(p.y, innerHeight * 0.2, innerHeight * 0.6).toFixed(1)}px) translate(-50%, -100%)`;
+    });
+    for (let i = this.world.zones.length; i < this.zoneMarks.length; i++) this.zoneMarks[i]!.hidden = true;
   }
 
   /** Points at a place: a marker over it when it is in view, or an arrow around the boat when not. */
@@ -177,6 +217,7 @@ export class Hud {
     if (!b) return null;
     this.status(b, dt);
     this.enemies(b, frame);
+    this.zones(b);
 
     const target = !b.sunk && canBeHit(b) ? aimTarget(this.world, this.world.boats.find((o) => o.id === this.me)!) : null;
     const seen = target && frame.boats.find((o) => o.id === target.boat.id);
@@ -191,7 +232,7 @@ export class Hud {
     let nearest: number | null = null;
     let used = 0;
     for (const t of b.sunk ? [] : frame.torpedoes) {
-      if (t.by === this.me) continue;
+      if (!this.world.foe(t.by, b)) continue;
       const sin = Math.sin(t.heading), cos = Math.cos(t.heading);
       const ahead = (b.x - t.x) * sin + (b.z - t.z) * cos;
       const side = Math.abs((b.x - t.x) * cos - (b.z - t.z) * sin);
@@ -238,8 +279,7 @@ export class Hud {
         const box = make('label', this.labelBox);
         const name = make('name', box);
         name.textContent = nameOf(o.id);
-        box.style.setProperty('--c', colorOf(o.id));
-        l = { box, bar: make('fill', make('mini', box)) };
+        l = { box, bar: make('fill', make('mini', box)), streak: make('streak', name) };
         this.labels.set(o.id, l);
       }
       const d = Math.hypot(o.x - b.x, o.z - b.z);
@@ -247,13 +287,39 @@ export class Hud {
       const p = o.sunk || isUnder(o) || d > 130 || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
       l.box.hidden = !p;
       if (!p) continue;
+      l.box.style.setProperty('--c', colorOf(this.world, o.id));
+      l.box.classList.toggle('friend', o.team === b.team);
+      const streak = o.streak >= STREAK ? String(o.streak) : '';
+      if (l.streak.textContent !== streak) l.streak.textContent = streak;
       l.box.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%) scale(${clamp(1.1 - d / 260, 0.65, 1)})`;
       l.box.style.opacity = String(clamp(1.5 - d / 110, 0.35, 1));
       l.bar.style.transform = `scaleX(${clamp(o.health / this.world.config.boats[o.type].health, 0, 1)})`;
     }
   }
 
+  /** Team points beside the clock, and who holds which zone. */
+  private teams(): void {
+    const { mode, teamScore, zones } = this.world;
+    for (const i of [0, 1] as const) {
+      const e = get(`team-${i}`);
+      e.hidden = mode === 'solo';
+      const text = String(Math.floor(teamScore[i]));
+      if (e.textContent !== text) e.textContent = text;
+    }
+    const chips = get('zone-chips');
+    while (chips.children.length > zones.length) chips.lastElementChild!.remove();
+    zones.forEach((z, i) => {
+      const e = (chips.children[i] as HTMLElement | undefined) ?? make('chip', chips);
+      if (e.textContent !== z.name) e.textContent = z.name;
+      e.style.setProperty('--c', TEAMS[z.owner]?.color ?? '#a3b0bb');
+      e.style.setProperty('--t', TEAMS[z.hold > 0 ? 0 : 1].color);
+      e.style.setProperty('--hold', String(Math.abs(z.hold)));
+      e.classList.toggle('contested', z.contested);
+    });
+  }
+
   private clock(): void {
+    this.teams();
     const { timed, timeLeft, matchTime, plan, config: { match } } = this.world;
     const left = Math.ceil(timeLeft - 1e-6);
     const until = Math.ceil(match.event.from - matchTime);
@@ -292,8 +358,8 @@ export class Hud {
       this.item.classList.toggle('full', !!b.item);
     }
     this.clock();
-    const order = standings(this.world);
-    const tally = order.map((o) => `${o.id}:${o.sinks}/${o.id === this.me ? o.deaths : ''}`).join();
+    const order = this.world.standings();
+    const tally = this.world.mode + order.map((o) => `${o.id}:${o.sinks}/${o.id === this.me ? o.deaths : ''}`).join();
     if (tally !== this.shownTally) {
       this.shownTally = tally;
       this.tally.replaceChildren();
@@ -304,7 +370,7 @@ export class Hud {
         if (!o) continue;
         const e = make(o.id === this.me ? 'place me' : 'place', this.tally);
         for (const text of [String(i + 1), nameOf(o.id), String(o.sinks)]) e.append(Object.assign(document.createElement('span'), { textContent: text }));
-        e.style.setProperty('--c', colorOf(o.id));
+        e.style.setProperty('--c', colorOf(this.world, o.id));
       }
     }
 

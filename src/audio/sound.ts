@@ -34,6 +34,7 @@ export class Sound {
   private heat = 0;
   private bubbleGain!: GainNode;
   private roarGain!: GainNode;
+  private misfire = 0;
   private noise!: AudioBuffer;
   private rev = 0;
 
@@ -208,11 +209,11 @@ export class Sound {
     const d = Math.hypot(dx, dz);
     const near = own ? 1 : clamp(1 - d / 150, 0, 1) ** 2;
     this.place = own ? null : { near, pan: clamp(((dz * Math.sin(facing) - dx * Math.cos(facing)) / Math.max(d, 12)) * 0.8, -0.8, 0.8) };
-    if (near > 0.03) this.sounds(e, own, me.id);
+    if (near > 0.03) this.sounds(e, own, me);
     this.place = null;
   }
 
-  private sounds(e: GameEvent, own: boolean, me: number): void {
+  private sounds(e: GameEvent, own: boolean, me: BoatState): void {
     const any = (...names: Clip[]) => names[Math.floor(Math.random() * names.length)]!;
     const splash = any('splash1', 'splash2', 'splash3');
     switch (e.type) {
@@ -233,14 +234,14 @@ export class Sound {
         if (e.cause === 'cannon') this.play('explosion2', 0.5, 1.15);
         if (own) this.tone(95, 34, 0.3, 0.6, 'sine');
         // A dry tick tells the player their shot counted, however far away.
-        if (e.by === me && !own) { this.place = null; this.tone(1500, 1150, 0.06, 0.2, 'square'); }
+        if (e.by === me.id && !own) { this.place = null; this.tone(1500, 1150, 0.06, 0.2, 'square'); }
         break;
       case 'protected': this.tone(900, 1300, 0.12, 0.12, 'triangle'); break;
       case 'ram': this.play('hullHit1', clamp(e.impact / 14, 0.3, 1.3), 0.7); break;
       case 'explode': this.play('boom', 1, 0.9); this.play('explosion1', 0.9, 0.85); this.play('splashBig', 0.8, 0.8); break;
       case 'sink':
         this.play('boom', 1.2, 0.72); this.play('explosion1', 1, 0.65); this.play('wreckage', 0.8, 0.8);
-        if (e.by === me && !own) { this.place = null; this.tone(220, 440, 0.35, 0.22, 'sawtooth'); this.tone(330, 660, 0.45, 0.16, 'triangle', 0.1); }
+        if (e.by === me.id && !own) { this.place = null; this.tone(220, 440, 0.35, 0.22, 'sawtooth'); this.tone(330, 660, 0.45, 0.16, 'triangle', 0.1); }
         break;
       case 'respawn': if (own) { this.sonar(0.14); this.whoosh(200, 900, 0.5, 0.3); } break;
       case 'pickup': this.play('crate', own ? 0.8 : 0.4); if (own) { this.tone(420, 430, 0.1, 0.16); this.tone(630, 640, 0.18, 0.16, 'triangle', 0.09); } break;
@@ -255,6 +256,13 @@ export class Sound {
       case 'seaWarning': this.horn(e.kind === 'wave' ? 98 : 82, 2); break;
       case 'seaStart': this.whoosh(90, 400, 2.4, 0.8); break;
       case 'tideFalling': this.horn(131, 1); break;
+      case 'streak':
+        if (!own) break;
+        // Climbs higher the longer it goes on.
+        [0, 1, 2].forEach((i) => { const f = 220 * 2 ** ((Math.min(e.count, 8) * 2 + [0, 4, 7][i]!) / 12); this.tone(f, f, i === 2 ? 0.5 : 0.14, 0.22, 'sawtooth', i * 0.11); this.tone(f / 2, f / 2, 0.3, 0.2, 'triangle', i * 0.11); });
+        break;
+      case 'streakEnd': if (e.by === me.id) { this.tone(392, 196, 0.5, 0.22, 'sawtooth'); this.tone(98, 49, 0.6, 0.5, 'sine'); } break;
+      case 'zoneTaken': (e.team === me.team ? [330, 494] : [294, 208]).forEach((f, i) => { this.tone(f, f, 0.34, 0.2, 'triangle', i * 0.16); this.tone(f * 2, f * 2, 0.2, 0.06, 'square', i * 0.16); }); break;
       case 'rush': this.horn(147, 1); this.tone(440, 440, 0.2, 0.16, 'square', 1.2); break;
       case 'mineDrop': this.play('mineDrop', 0.45, 0.8); this.play(splash, 0.35, 1.2); break;
     }
@@ -294,7 +302,7 @@ export class Sound {
   }
 
   /** `torpedo` is how close an incoming torpedo is, or null. `sea` is how loud the whirlpool or giant wave roars, 0 to 1. */
-  update(b: BoatState, throttle: number, dt: number, torpedo: number | null, sea = 0): void {
+  update(b: BoatState, throttle: number, dt: number, torpedo: number | null, sea = 0, hull = 100): void {
     if (!this.ctx || !this.bubbleGain) return;
     this.alarmIn -= dt;
     if (torpedo !== null && this.alarmIn <= 0) {
@@ -312,7 +320,11 @@ export class Sound {
     // Revs jump up in the air, where the propeller has nothing to push.
     const want = b.sunk ? 0 : b.airborne ? 1.5 : 0.2 + speed * 0.7 + Math.abs(throttle) * 0.2 + (b.boostTime > 0 ? 0.35 : 0) + (b.drifting ? 0.12 : 0);
     this.rev += (want - this.rev) * (1 - Math.exp(-5 * dt));
-    const pitch = 30 + this.rev * 50;
+    // A damaged engine misfires.
+    const harm = b.sunk ? 0 : clamp(1 - (b.health / hull) * 2, 0, 1);
+    if (harm > 0 && !under && Math.random() < harm * dt * 3.2) { this.misfire = 0.09 + Math.random() * 0.1; this.tone(75, 34, 0.09, 0.3 * harm + 0.12, 'square'); }
+    this.misfire -= dt;
+    const pitch = (30 + this.rev * 50) * (this.misfire > 0 ? 0.6 : 1 + harm * 0.05 * Math.sin(t * 31));
     this.engine.low.frequency.setTargetAtTime(pitch, t, 0.03);
     this.engine.high.frequency.setTargetAtTime(pitch * 1.01, t, 0.03);
     this.engine.filter.frequency.setTargetAtTime(under ? 130 : 220 + this.rev * 620, t, 0.05);

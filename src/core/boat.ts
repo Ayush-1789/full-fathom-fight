@@ -24,6 +24,8 @@ export function stepDriving(
   const under = isUnder(b);
   const steer = clamp(input.steer, -1, 1);
   const throttle = clamp(input.throttle, -1, 1);
+  // A badly damaged boat answers the wheel later and runs slower.
+  const harm = clamp((h.damage.from - b.health / stats.health) / h.damage.from, 0, 1);
 
   let sin = Math.sin(b.heading);
   let cos = Math.cos(b.heading);
@@ -62,6 +64,7 @@ export function stepDriving(
   const grab = Math.max(clamp(Math.abs(fwd) / 7, 0, 1), throttle !== 0 ? 0.3 : 0);
   let turn = steer * stats.turnRate * grab * (fwd < -0.5 ? -1 : 1);
   if (b.drifting) turn = b.driftDir * lerp(0.45, 1.3, (steer * b.driftDir + 1) / 2) * stats.turnRate * h.driftTurn;
+  turn *= 1 - h.damage.turn * harm;
   if (b.airborne) turn *= h.airControl;
   b.yawRate += (-turn - b.yawRate) * (1 - Math.exp(-h.yawResponse * dt));
   b.heading += b.yawRate * dt;
@@ -73,7 +76,7 @@ export function stepDriving(
   let side = b.vx * cos - b.vz * sin;
 
   if (!b.airborne) {
-    const top = stats.topSpeed * (under ? dive.speedFactor : 1) * (boosting ? 1 + b.boostPower : 1);
+    const top = stats.topSpeed * (1 - h.damage.speed * harm) * (under ? dive.speedFactor : 1) * (boosting ? 1 + b.boostPower : 1);
     if (throttle > 0) {
       // Sideways slip counts towards the limit, so drifting never builds free speed.
       const target = Math.sqrt(Math.max(0, (top * throttle) ** 2 - side * side));

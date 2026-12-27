@@ -17,6 +17,11 @@ export class Player implements Controller {
     this.touch.release();
   }
 
+  /** Whether fire is held right now, also while the boat is sunk. */
+  wantsFire(): boolean {
+    return this.keyboard.read().fire || this.touch.read().fire;
+  }
+
   read(): BoatInput {
     const k = this.keyboard.read(), t = this.touch.read();
     this.throttle = clamp(k.throttle + t.throttle, -1, 1);
