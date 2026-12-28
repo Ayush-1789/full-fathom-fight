@@ -5,9 +5,9 @@ import type { GameEvent, MapConfig, ObstacleConfig } from '../core/types';
 import type { World } from '../core/world';
 import { makeBeam, makeFort, makeFortGun, makeFreighter, makeLighthouse, makeMast } from './buildings';
 import { addRocks, groundHeight, makeTerrain, model } from './ground';
-import { makeBerg, makeFloe, makeGlacier, makeStation } from './ice';
+import { makeBerg, makeFloe, makeGlacier, makeStation, makeWall } from './ice';
 import { glow } from './materials';
-import { makeBarge, makeRig, makeTanks } from './oil';
+import { makeBarge, makeBridge, makeRig, makeTanks } from './oil';
 import { makeContainer, makePierHalf } from './scrap';
 
 /** `ease` is how much it follows the waves. Something aground does not follow the tide either. */
@@ -91,15 +91,13 @@ export class Bay {
     this.mast();
     this.group.add(makeGlacier(this.map), makeStation(this.map));
     for (const o of this.map.obstacles) {
-      // Icebergs reach deep, so waves hardly move them.
-      if (o.kind === 'circle' && o.id.startsWith('berg')) this.float(makeBerg(o), o.x, o.z, 0, 0.06, o.x, 0, 0);
       if (o.kind === 'box' && o.id === 'ship') this.float(makeFreighter('icebreaker'), o.x, o.z, -0.4, 0.1, o.rot, 0, 0.05);
     }
   }
 
   private oil(): void {
     this.mast();
-    this.group.add(makeTanks(this.map));
+    this.group.add(makeTanks(this.map), makeBridge(this.map));
     for (const o of this.map.obstacles) if (o.kind === 'box' && o.id === 'ship') this.float(makeFreighter('tanker'), o.x, o.z, -1.2, 0.12, o.rot, 0, 0);
   }
 
@@ -109,6 +107,11 @@ export class Bay {
       const view = makePierHalf(o, o.id === 'pierA');
       this.group.add(view.object);
       this.pieces.set(o.id, { view, float: null! });
+      return;
+    }
+    if (o.kind === 'circle' && (o.breaks === 'berg' || o.breaks === 'wall')) {
+      const view = o.breaks === 'berg' ? makeBerg(o) : makeWall(o);
+      this.pieces.set(o.id, { view, float: this.float(view.object, o.x, o.z, 0, view.ease, 0, 0, 0) });
       return;
     }
     // The freighter itself is drawn with the harbour.

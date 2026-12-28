@@ -178,6 +178,8 @@ export class GameRenderer {
     if (e.type === 'explode' || e.type === 'sink' || e.type === 'supplySunk' || e.type === 'crash') this.rig.kick(near * 0.75);
     if (e.type === 'break' && e.kind !== 'floe') { this.rig.kick(near * (e.kind === 'rig' ? 1.4 : 0.8)); }
     if (e.type === 'break' && e.kind === 'pier') this.shadowsAt = frame.time + 2.5;
+    if (e.type === 'break' && (e.kind === 'berg' || e.kind === 'wall')) this.shadowsAt = frame.time + 1.8;
+    if (e.type === 'mend' && e.piece.startsWith('wall')) this.shadowsAt = frame.time;
     if (e.type === 'break' && e.kind === 'rig') this.shadowsAt = frame.time + 5.2;
     if (own && e.type === 'respawn') this.rig.snap();
   }
@@ -209,9 +211,9 @@ export class GameRenderer {
     const post = !guns || !this.world.timed ? [] : [{ ...guns, owner: guns.owner < 0 ? -1 : side(guns.owner), hold: guns.owner >= 0 ? (guns.left / match.guns.time) * (side(guns.owner) ? -1 : 1) : guns.hold * (side(guns.by) ? -1 : 1) }];
     this.water.zones([...this.world.zones, ...post]);
     const fuses = this.world.pieces.filter((p) => p.state === 'fuse').flatMap((p) => {
-      const { blast, fuse } = this.world.config.breaks[p.kind]!, progress = 1 - p.left / fuse!;
+      const { blast, fuse, calve } = this.world.config.breaks[p.kind]!, progress = 1 - p.left / fuse!;
       // A half of the pier is long, so it gets two rings.
-      return (p.kind === 'pier' ? [-5.2, 5.2] : [0]).map((d) => ({ x: p.o.x + d, z: p.o.z, radius: blast?.radius ?? (p.kind === 'pier' ? 5.4 : 3.8), progress, own: false }));
+      return (p.kind === 'pier' ? [-5.2, 5.2] : [0]).map((d) => ({ x: p.atX + d, z: p.atZ, radius: blast?.radius ?? calve?.radius ?? (p.kind === 'pier' ? 5.4 : 3.8), progress, own: false }));
     });
     this.water.marks([...fuses, ...[...frame.strikes].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))
       .map((s) => ({ x: s.x, z: s.z, radius: s.radius, progress: 1 - s.left / s.delay, own: s.by === this.me }))]);

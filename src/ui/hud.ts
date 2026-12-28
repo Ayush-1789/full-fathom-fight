@@ -1,4 +1,4 @@
-import { aimTarget, canBeHit } from '../core/combat';
+import { aimTall, aimTarget, canBeHit } from '../core/combat';
 import { hitsObstacle } from '../core/collide';
 import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
@@ -15,7 +15,7 @@ import type { Frame } from '../session/localSession';
 const KNOTS = 1.944;
 const RING = 2 * Math.PI * 42;
 const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar', salvo: 'Torpedo salvo', barrage: 'Rocket barrage', rapid: 'Autocannon' };
-const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage' };
+const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage', ice: 'ramming ice', icefall: 'falling ice' };
 const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const make = (className: string, parent: HTMLElement) => {
   const e = document.createElement('div');
@@ -121,7 +121,7 @@ export class Hud {
     if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
     if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.replay(this.hitMark);
     if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
-    if (e.type === 'seaWarning') this.say(e.kind === 'whirlpool' ? 'Whirlpool forming in the middle' : 'Giant wave coming. Point your bow at it', 3.2);
+    if (e.type === 'seaWarning') this.say(e.kind === 'whirlpool' ? 'Whirlpool forming. Stay away from it' : 'Giant wave coming. Point your bow at it', 3.2);
     if (e.type === 'tideFalling') this.say('The tide is falling. Watch the sandbars', 2.6);
     if (e.type === 'zoneTaken' || e.type === 'zoneLost') this.zoneNews(e);
     if (e.type === 'streak' && e.count >= STREAK && e.boat !== this.me) this.addRow(e.boat, `has sunk ${e.count} in a row`);
@@ -129,6 +129,7 @@ export class Hud {
     if (e.type === 'rush') this.say('Final rush. Crates return twice as fast', 2.6);
     if (e.type === 'harpoonHit' && e.by === this.me) this.say(`Hooked ${nameOf(e.boat)}`);
     if (e.type === 'fuse' && e.kind === 'pier' && this.near(e, 40)) this.say('The pier is falling. Get out from under it', 1.8);
+    if (e.type === 'fuse' && (e.kind === 'berg' || e.kind === 'wall') && this.near(e, 34)) this.say('Ice is falling. Get clear', 1.6);
     if (e.type === 'supplyComes') this.say('Supply ship. Shoot it for rare weapons', 3);
     if (e.type === 'supplySunk' && e.boat >= 0) this.addRow(e.boat, 'sank the supply ship');
     if (e.type === 'gunsTaken' && e.boat !== this.me) this.addRow(e.boat, 'took the fort guns');
@@ -138,7 +139,7 @@ export class Hud {
     if (e.type === 'gunsLost' && !this.world.over) this.say('Fort guns lost', 1.2);
     if (e.type === 'break' && e.kind === 'rig') this.rigAt = this.world.time;
     // A rig takes the barges beside it along. The rig is the news then.
-    if (e.type === 'break' && e.kind !== 'container' && !(e.kind === 'barge' && this.world.time - this.rigAt < 1)) this.say(e.kind === 'floe' ? 'Through the ice' : e.kind === 'barge' ? 'Fuel barge blown up' : e.kind === 'pier' ? 'You brought down the pier' : 'You blew up the rig', 1.4);
+    if (e.type === 'break' && e.kind !== 'container' && !(e.kind === 'barge' && this.world.time - this.rigAt < 1)) this.say(e.kind === 'floe' ? 'Through the ice' : e.kind === 'berg' || e.kind === 'wall' ? 'You brought down the ice' : e.kind === 'barge' ? 'Fuel barge blown up' : e.kind === 'pier' ? 'You brought down the pier' : 'You blew up the rig', 1.4);
     if (e.type === 'harpoonHit') this.say('Hooked. Boost or dive to break free', 2);
     if (e.type === 'streak') this.say(streakName(e.count), 1.8);
     if (e.type === 'thrown') this.say('Thrown by the wave');
@@ -285,9 +286,13 @@ export class Hud {
     this.zones(b);
     this.targets(b, frame);
 
-    const target = !b.sunk && canBeHit(b) ? aimTarget(this.world, this.world.boats.find((o) => o.id === this.me)!) : null;
+    const own = this.world.boats.find((o) => o.id === this.me)!, ready = !b.sunk && canBeHit(b);
+    const target = ready ? aimTarget(this.world, own) : null, tall = ready && !target ? aimTall(this.world, own) : null;
     const seen = target && frame.boats.find((o) => o.id === target.boat.id);
-    const at = seen && this.renderer.project(seen.x, seen.y + 1, seen.z);
+    const at = tall ? this.renderer.project(tall.piece.o.x, 7, tall.piece.o.z) : seen && this.renderer.project(seen.x, seen.y + 1, seen.z);
+    this.aim.classList.toggle('tall', !!tall);
+    // One dot for every hit it still takes.
+    if (tall) this.aim.dataset.left = '•'.repeat(Math.ceil(tall.piece.health / config.combat.cannon.damage));
     this.aim.classList.toggle('on', !!at);
     if (at) this.aim.style.transform = this.hitMark.style.transform = `translate(${at.x}px, ${at.y}px)`;
 

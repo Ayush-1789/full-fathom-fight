@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, seededRandom } from '../core/math';
 import type { Piece } from '../core/scenery';
+import { waterDepth } from '../core/terrain';
 import type { MapConfig, ObstacleConfig } from '../core/types';
+import breaks from '../data/breaks.json';
 import type { PieceView } from './bay';
 import { stoneMaterials } from './buildings';
 import { groundHeight } from './ground';
@@ -13,7 +16,7 @@ const shared: { ice?: THREE.MeshStandardMaterial } = {};
 const ice = () => (shared.ice ??= iceMaterial());
 
 /** A block of ice cut by flat breaks. About `r` wide at the waterline, with its top at `top`. */
-function berg(r: number, top: number, seed: number, stretch = 1): THREE.BufferGeometry {
+function berg(r: number, top: number, seed: number, stretch = 1, detail = 9): THREE.BufferGeometry {
   const random = seededRandom(seed);
   const cuts: { n: THREE.Vector3; d: number }[] = [];
   // Walls all around, then a few tilted faces for the top.
@@ -27,7 +30,7 @@ function berg(r: number, top: number, seed: number, stretch = 1): THREE.BufferGe
     cuts.push({ n: new THREE.Vector3(Math.sin(a) * tilt, 1, Math.cos(a) * tilt).normalize(), d: top * (i === 0 ? 1 : 0.86 + random() * 0.3) });
   }
   cuts.push({ n: new THREE.Vector3(0, -1, 0), d: 4 });
-  const g = new THREE.IcosahedronGeometry(1, 9);
+  const g = new THREE.IcosahedronGeometry(1, detail);
   const p = g.getAttribute('position'), v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i).normalize();
@@ -43,36 +46,100 @@ function berg(r: number, top: number, seed: number, stretch = 1): THREE.BufferGe
   return g;
 }
 
-export function makeBerg(o: Extract<ObstacleConfig, { kind: 'circle' }>): THREE.Group {
-  const g = new THREE.Group(), seed = Math.abs(Math.round(o.x * 7 + o.z * 13));
-  const add = (geometry: THREE.BufferGeometry, x: number, z: number) => {
-    const m = new THREE.Mesh(geometry, ice());
-    m.position.set(x, 0, z);
-    m.castShadow = m.receiveShadow = true;
-    g.add(m);
-  };
-  add(berg(o.r * 0.98, o.r * 1.15, seed), 0, 0);
-  add(berg(o.r * 0.55, o.r * 1.75, seed + 3), o.r * 0.2, -o.r * 0.24);
-  add(berg(o.r * 0.42, o.r * 0.5, seed + 5), -o.r * 0.5, o.r * 0.42);
-  return g;
+/** Blocks of ice as one mesh. */
+const block = (geometry: THREE.BufferGeometry, x = 0, z = 0): THREE.Mesh => {
+  const m = new THREE.Mesh(geometry, ice());
+  m.position.set(x, 0, z);
+  m.castShadow = m.receiveShadow = true;
+  return m;
+};
+
+const AXIS = new THREE.Vector3();
+const FUSE = breaks.berg.fuse;
+
+/** Moves a tower of ice that shakes, tips over and goes under. `dir` is where it falls, `far` how far its middle goes. */
+function topple(tower: THREE.Object3D, home: { x: number; z: number }, t: number, fuse: number, dir: number, far: number, tall: number): void {
+  const k = clamp((t - 0.4) / (fuse - 0.4), 0, 1), after = Math.max(0, t - fuse);
+  const shake = t > 0 && t < 0.5 ? Math.sin(t * 90) * 0.12 : 0;
+  // Its foot slides out while the top swings over, so it lands flat with its middle on the mark.
+  const lean = k ** 2.2 * 1.45 + Math.min(after, 1) * 0.25, out = k ** 1.6 * Math.max(0, far - tall * 0.42);
+  tower.rotation.set(0, 0, 0);
+  tower.quaternion.setFromAxisAngle(AXIS.set(Math.cos(dir), 0, -Math.sin(dir)), lean);
+  tower.position.set(home.x + Math.sin(dir) * out + shake, k * 1.5 - k ** 3 * 2.5 - after * 1.2 - after ** 2 * 3.2, home.z + Math.cos(dir) * out + shake);
+  tower.visible = after < 1.7;
 }
 
-/** Sheer walls of ice along the shore of the glacier. */
+/** An iceberg. Its highest part can break off. */
+export function makeBerg(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceView {
+  const object = new THREE.Group(), seed = Math.abs(Math.round(o.x * 7 + o.z * 13));
+  const home = { x: o.r * 0.2, z: -o.r * 0.24 }, tall = o.r * 1.8;
+  const tower = block(berg(o.r * 0.56, tall, seed + 3), home.x, home.z);
+  object.add(block(berg(o.r * 0.98, o.r * 1.02, seed)), block(berg(o.r * 0.42, o.r * 0.5, seed + 5), -o.r * 0.5, o.r * 0.42), tower);
+  let t = 0;
+  return {
+    // Icebergs reach deep, so waves hardly move them.
+    object, ease: 0.06, y: 0,
+    update(p: Piece, dt: number) {
+      t = p.state === 'whole' ? 0 : t + dt;
+      topple(tower, home, t, FUSE, Math.atan2(p.atX - o.x, p.atZ - o.z), Math.hypot(p.atX - o.x, p.atZ - o.z), tall);
+    },
+  };
+}
+
+/** The part of the glacier that falls. Another block slides forward in its place later. */
+export function makeWall(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceView {
+  const object = new THREE.Group(), seed = Math.abs(Math.round(o.x * 5 + o.z * 11));
+  const face = o.face ?? 0, tall = 17 + (seed % 5), home = { x: 0, z: 0 };
+  const tower = block(berg(o.r * 0.98, tall, seed, 1.05));
+  object.add(tower);
+  let t = 0;
+  return {
+    object, ease: 0, y: 0,
+    update(p: Piece, dt: number) {
+      const back = p.state === 'broken' ? clamp(1 - p.left / 5, 0, 1) : 0;
+      if (back > 0) {
+        // Out of the ice behind it.
+        const k = (1 - back) ** 2 * 11;
+        tower.quaternion.identity();
+        tower.position.set(-Math.sin(face) * k, -k * 0.5, -Math.cos(face) * k);
+        tower.visible = true;
+        return;
+      }
+      t = p.state === 'whole' ? 0 : t + dt;
+      topple(tower, home, t, FUSE, face, Math.hypot(p.atX - o.x, p.atZ - o.z), tall);
+    },
+  };
+}
+
+/** Sheer walls of ice along every shore of the glacier that faces the bay. */
 export function makeGlacier(map: MapConfig): THREE.Group {
-  const g = new THREE.Group(), isle = map.islands.find((i) => i.id === 'glacier');
-  if (!isle) return g;
-  const random = seededRandom(17), count = 24;
-  for (let i = 0; i < count; i++) {
-    const a = (i / count) * Math.PI * 2;
-    let r = 70;
-    while (r > 4 && groundHeight(map, isle.x + Math.sin(a) * r, isle.z + Math.cos(a) * r) < 0.2) r -= 0.4;
-    for (const [back, wide, tall] of [[5.5, 6.4, 6 + random() * 5], [13, 7.5, 10 + random() * 6]] as const) {
-      const m = new THREE.Mesh(berg(wide, tall, i * 11 + back, 1.15), ice());
-      m.position.set(isle.x + Math.sin(a) * (r - back), 0, isle.z + Math.cos(a) * (r - back));
-      m.rotation.y = a + (random() - 0.5) * 0.5;
-      m.castShadow = m.receiveShadow = true;
-      g.add(m);
+  const g = new THREE.Group(), random = seededRandom(17);
+  const falls = map.obstacles.filter((o) => o.breaks === 'wall');
+  for (const isle of map.islands) {
+    if (!isle.id.startsWith('glacier')) continue;
+    const parts: THREE.BufferGeometry[] = [];
+    const flush = () => { if (parts.length) g.add(block(mergeGeometries(parts.splice(0)))); };
+    let lastX = 1e9, lastZ = 1e9;
+    for (let i = 0; i < 360; i++) {
+      const a = (i / 360) * Math.PI * 2, sin = Math.sin(a), cos = Math.cos(a);
+      // From the middle outwards, so a neighbour behind a cove does not hide this shore.
+      let r = 4;
+      while (r < 130 && groundHeight(map, isle.x + sin * r, isle.z + cos * r) > 0.2) r += 0.4;
+      const x = isle.x + sin * r, z = isle.z + cos * r;
+      // Evenly along the shore. Not where two parts of the glacier meet, and not behind it.
+      if (Math.hypot(x - lastX, z - lastZ) < 8.6 || Math.hypot(x, z) > map.radius + 3) continue;
+      const e = 1.5, sx = waterDepth(map, x + e, z) - waterDepth(map, x - e, z), sz = waterDepth(map, x, z + e) - waterDepth(map, x, z - e), slope = Math.hypot(sx, sz) || 1;
+      if (waterDepth(map, x + (sx / slope) * 6, z + (sz / slope) * 6) < 0.8) continue;
+      lastX = x; lastZ = z;
+      const turn = Math.atan2(sx, sz) + (random() - 0.5) * 0.5;
+      for (const [back, wide, tall] of [[4.2, 6.4, 9 + random() * 6], [13, 8, 15 + random() * 6]] as const) {
+        const px = x - (sx / slope) * back, pz = z - (sz / slope) * back;
+        if (back < 10 && falls.some((o) => Math.hypot(o.x - px, o.z - pz) < 6.5)) continue;
+        parts.push(berg(wide, tall, i * 11 + back, 1.15, 7).rotateY(turn).translate(px, 0, pz));
+      }
+      if (parts.length > 9) flush();
     }
+    flush();
   }
   return g;
 }

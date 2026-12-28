@@ -1,10 +1,10 @@
 import { launch } from './boat';
 import { forceUp, isUnder } from './dive';
-import { hitsObstacle, hullDistance } from './collide';
+import { hitsObstacle, hullDistance, obstacleAt } from './collide';
 import { clamp, lerp, seededRandom, wrap } from './math';
 import type { BoatInput, BoatState, Cause, Crate, GameEvent, ItemType, Mine, Shot, Torpedo } from './types';
 import { fireGuns } from './guns';
-import { damagePieces, legAt } from './scenery';
+import { damagePieces, legAt, type Piece } from './scenery';
 import { hitsSupply } from './supply';
 import type { World } from './world';
 
@@ -86,6 +86,28 @@ export function aimTarget(w: World, me: BoatState): { boat: BoatState; turn: num
   return pickTarget(w, me, c.range + c.muzzleForward, c.assistAngle, (o) => leadPoint(me.x, me.z, o, c.speed));
 }
 
+/** Tall ice or an oil rig that the cannon would aim up at right now, `distance` metres from the muzzle. Enemies in reach go first. */
+export function aimTall(w: World, me: BoatState): { piece: Piece; turn: number; distance: number } | null {
+  const c = w.config.combat.cannon;
+  let best: { piece: Piece; turn: number; distance: number } | null = null;
+  for (const p of w.pieces) {
+    const far = w.config.breaks[p.kind]!.aimed, { o } = p;
+    if (!far || p.state !== 'whole') continue;
+    const size = o.kind === 'circle' ? o.r : o.hx;
+    const dx = o.x - me.x, dz = o.z - me.z, d = Math.hypot(dx, dz), distance = d - size - c.muzzleForward;
+    const turn = wrap(Math.atan2(dx, dz) - me.heading);
+    if (distance < 0 || distance > far || Math.abs(turn) > c.assistAngle * DEG || (best && Math.abs(turn) >= Math.abs(best.turn))) continue;
+    // Nothing solid in between. Shells of this kind fly over floes and boats.
+    let clear = true;
+    for (let s = c.muzzleForward; clear && s < d - size - 2; s += 3) {
+      const x = me.x + (dx / d) * s, z = me.z + (dz / d) * s, on = obstacleAt(w.config.map, x, z, 0, 'shots');
+      clear = w.groundAt(x, z) < 2 && (!on || on === o || !!w.config.breaks[on.breaks ?? '']?.ram);
+    }
+    if (clear) best = { piece: p, turn, distance };
+  }
+  return best;
+}
+
 /** The enemy closest to the bow, within a range and an angle in degrees. */
 export function pickTarget(w: World, me: BoatState, range: number, angle: number, lead: (o: BoatState) => { x: number; z: number }): { boat: BoatState; turn: number } | null {
   let best: { boat: BoatState; turn: number } | null = null;
@@ -102,18 +124,19 @@ function fire(w: World, b: BoatState, events: GameEvent[]): void {
   const c = w.config.combat.cannon;
   b.reload = b.rapid > 0 ? w.config.combat.rapid.reload : c.reload;
   b.safeFor = 0;
-  const target = aimTarget(w, b);
-  const heading = b.heading + (target ? clamp(target.turn, -c.assistTurn * DEG, c.assistTurn * DEG) : 0);
+  const target = aimTarget(w, b), tall = target ? null : aimTall(w, b), aim = target ?? tall;
+  const heading = b.heading + (aim ? clamp(aim.turn, -c.assistTurn * DEG, c.assistTurn * DEG) : 0);
   const sin = Math.sin(heading), cos = Math.cos(heading);
   const x = b.x + Math.sin(b.heading) * c.muzzleForward;
   const z = b.z + Math.cos(b.heading) * c.muzzleForward;
   const y = b.y + c.muzzleUp;
   // A shallow arc to the target at water level, or to the water at full range. Assist
-  // never aims up, so jumping off a wave takes a boat over the shot.
-  const distance = target ? clamp(Math.hypot(target.boat.x - x, target.boat.z - z), 2, c.range) : c.range;
-  const goal = w.seaHeightAt(x + sin * distance, z + cos * distance) + (target ? 0.8 : 0);
+  // never aims up at boats, so jumping off a wave takes a boat over the shot. Tall things
+  // are hit well above the water, from much further away.
+  const distance = target ? clamp(Math.hypot(target.boat.x - x, target.boat.z - z), 2, c.range) : tall ? Math.max(2, tall.distance) : c.range;
+  const goal = tall ? 5 : w.seaHeightAt(x + sin * distance, z + cos * distance) + (target ? 0.8 : 0);
   const t = distance / c.speed;
-  w.shots.push({ id: w.nextId++, by: b.id, x, y, z, vx: sin * c.speed, vy: (goal - y) / t + 0.5 * c.gravity * t, vz: cos * c.speed, left: c.range, damage: b.rapid > 0 ? w.config.combat.rapid.damage : c.damage });
+  w.shots.push({ id: w.nextId++, by: b.id, x, y, z, vx: sin * c.speed, vy: (goal - y) / t + 0.5 * c.gravity * t, vz: cos * c.speed, left: tall ? distance + 12 : c.range, damage: b.rapid > 0 ? w.config.combat.rapid.damage : c.damage });
   events.push({ boat: b.id, x, z, type: 'fire', y, heading });
   fireGuns(w, b, events);
 }
@@ -364,6 +387,12 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
   const { map, handling: h } = w.config;
   const step = dt / SUBSTEPS;
 
+  /** Floes are flat, so a shell that is still high passes over them. */
+  const stops = (s: Shot): boolean => {
+    const o = obstacleAt(map, s.x, s.z, 0, 'shots');
+    return !!o && !(s.y > 2.6 && o.breaks && w.config.breaks[o.breaks]!.ram);
+  };
+
   const flies = (s: Shot): boolean => {
     for (let i = 0; i < SUBSTEPS; i++) {
       s.vy -= cannon.gravity * step;
@@ -378,7 +407,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
       const sea = w.seaHeightAt(s.x, s.z);
       const mine = s.y < sea + 2.2 && w.mines.find((m) => Math.hypot(m.x - s.x, m.z - s.z) < mines.shotRadius);
       if (mine) { explodeMine(w, mine, events); return false; }
-      if (w.groundAt(s.x, s.z) > s.y || hitsObstacle(map, s.x, s.z, 0, 'shots') || (s.y < 4 && legAt(w, s.x, s.z))) {
+      if (w.groundAt(s.x, s.z) > s.y || stops(s) || (s.y < 4 && legAt(w, s.x, s.z))) {
         events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotBlocked', y: s.y });
         damagePieces(w, s.x, s.z, 0, s.damage, s.by, events);
         return false;

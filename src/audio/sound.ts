@@ -292,12 +292,15 @@ export class Sound {
       case 'pickup': this.play('crate', own ? 0.8 : 0.4); if (own) { this.tone(420, 430, 0.1, 0.16); this.tone(630, 640, 0.18, 0.16, 'triangle', 0.09); } break;
       case 'torpedoFire': this.whoosh(900, 160, 0.6, 0.8); this.play(splash, 0.8, 0.8); this.tone(210, 90, 0.4, 0.3, 'sawtooth'); break;
       case 'fuse':
+        // Ice cracks like a whip, then groans.
+        if (e.kind === 'berg' || e.kind === 'wall') { this.play('explosion2', 1.1, 1.7); this.whoosh(6500, 500, 0.4, 1); this.tone(900, 120, 0.12, 0.5, 'square'); [0.18, 0.34, 0.6].forEach((d) => this.tone(700, 90, 0.08, 0.3, 'square', d)); this.tone(70, 38, 1.3, 0.8, 'sawtooth', 0.2); break; }
         // Steel groans before the pier falls. A chain snaps on the freighter.
         if (e.kind === 'pier') { this.play('wreckage', 1.2, 0.6); this.tone(64, 41, 1.1, 0.8, 'sawtooth'); this.tone(143, 97, 0.9, 0.3, 'sawtooth', 0.15); break; }
         if (e.kind === 'container') { this.play('hullHit2', 0.9, 0.7); this.tone(260, 90, 0.8, 0.35, 'sawtooth'); break; }
         for (let i = 0; i < 5; i++) { this.tone(420, 900, 0.24, 0.5, 'square', i * 0.5); this.tone(900, 420, 0.24, 0.5, 'square', 0.25 + i * 0.5); } break;
       case 'break':
         if (e.kind === 'floe') { this.play('explosion2', 0.7, 1.5); this.play(splash, 0.9, 0.8); this.whoosh(5200, 900, 0.32, 0.7); this.tone(190, 60, 0.2, 0.5, 'square'); break; }
+        if (e.kind === 'berg' || e.kind === 'wall') { this.play('boom', 1.5, 0.55); this.play('splashBig', 1.6, 0.5); this.play('explosion2', 0.9, 0.8); this.whoosh(3000, 160, 1.1, 1); this.tone(62, 22, 1.5, 1, 'sine'); break; }
         if (e.kind === 'container') { this.play('hullHit1', 0.7, 0.6); this.play('bubble', 0.8, 0.5); break; }
         if (e.kind === 'pier') { this.play('wreckage', 1.4, 0.55); this.play('boom', 1, 0.6); [0, 0.25, 0.5].forEach((d) => this.tone(80, 26, 0.6, 0.9, 'sine', d)); this.play('splashBig', 1.4, 0.6); break; }
         this.play('boom', 1.5, e.kind === 'rig' ? 0.5 : 0.8); this.play('explosion1', 1.3, e.kind === 'rig' ? 0.5 : 0.8); this.play('wreckage', 1, e.kind === 'rig' ? 0.5 : 0.9);

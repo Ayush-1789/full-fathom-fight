@@ -118,6 +118,26 @@ export class Effects {
     }
   }
 
+  /** Small ice breaks loose high up, before the tower follows. */
+  private crumbs(p: { x: number; z: number }, count: number): void {
+    for (let i = 0; i < count; i++) this.particles.spawn({ look: i % 3 ? Look.Spray : Look.Mist, x: p.x + rnd(4.5), y: 9 + rnd(5), z: p.z + rnd(4.5), vx: rnd(4), vy: rnd(2), vz: rnd(4), size: i % 3 ? 0.15 + Math.random() * 0.4 : 1.2, grow: i % 3 ? 0 : 1.6, life: 1.2 + Math.random() * 0.7, alpha: i % 3 ? 1 : 0.35, color: ICE, gravity: i % 3 ? 12 : 3, floor: 0 });
+  }
+
+  /** The tower hits the water. A wall of spray runs out with the wave. */
+  private icefall(x: number, z: number, kind: string): void {
+    const { radius, wave } = this.world.config.breaks[kind]!.calve!;
+    this.burst(x, z, 4.2, 9, 22, 0, 0, 6);
+    this.burst(x, z, 2.4, 15, 10, 0, 0, 7);
+    this.crack(x, z);
+    this.foam.stamp(x, z, radius + 3, 0.95);
+    for (const [late, strength] of [[0, 1], [0.05, 0.95], [0.1, 0.8]] as const) this.addRing(x, z, -late * wave.speed, wave.radius, wave.radius / wave.speed, strength);
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * 6.283, s = Math.sin(a), c = Math.cos(a), v = wave.speed * (0.92 + Math.random() * 0.16);
+      this.particles.spawn({ look: Look.Spray, x: x + s * 5, y: 0.6, z: z + c * 5, vx: s * v, vy: 3.5 + Math.random() * 3.5, vz: c * v, size: 0.7 + Math.random() * 0.8, grow: 2.2, life: 0.85 + Math.random() * 0.25, alpha: 0.85, drag: 0.25, gravity: 8, floor: 0 });
+    }
+    for (let i = 0; i < 5; i++) this.later.push({ left: 0.2 + i * 0.16, act: () => { const px = x + rnd(radius * 0.7), pz = z + rnd(radius * 0.7); this.burst(px, pz, 1.4, 5, 9); this.foam.stamp(px, pz, 4, 0.9); } });
+  }
+
   /** One great blast, then smaller ones run through the falling rig. */
   private blowRig(x: number, z: number): void {
     this.explosion(x, 9, z, 4.6);
@@ -260,6 +280,10 @@ export class Effects {
         break;
       case 'shotBlocked':
         this.explosion(x, e.y - 0.4, z, 0.45);
+        // Chips fly off ice, so a hit shows from far away.
+        if (this.world.pieces.some((p) => (p.kind === 'berg' || p.kind === 'wall') && Math.hypot(p.o.x - x, p.o.z - z) < (p.o.kind === 'circle' ? p.o.r : 0) + 2)) {
+          for (let i = 0; i < 26; i++) this.particles.spawn({ look: i % 4 ? Look.Spray : Look.Mist, x, y: e.y, z, vx: rnd(8), vy: 1 + Math.random() * 7, vz: rnd(8), size: i % 4 ? 0.2 + Math.random() * 0.4 : 1.4, grow: i % 4 ? 0 : 2, life: 1 + Math.random() * 0.5, alpha: i % 4 ? 1 : 0.45, color: ICE, gravity: i % 4 ? 11 : 2, floor: 0 });
+        }
         break;
       case 'hit':
         if (e.cause === 'cannon') this.explosion(x, e.y + 0.9, z, 0.6);
@@ -284,6 +308,7 @@ export class Effects {
       }
       case 'break':
         if (e.kind === 'floe') this.crack(x, z);
+        else if (e.kind === 'berg' || e.kind === 'wall') this.icefall(x, z, e.kind);
         else if (e.kind === 'barge') {
           this.burst(x, z, 2.4, 7, 15);
           this.explosion(x, sea() + 0.6, z, 2.2);
@@ -294,6 +319,10 @@ export class Effects {
         else this.blowRig(x, z);
         break;
       case 'fuse':
+        if (e.kind === 'berg' || e.kind === 'wall') {
+          const { o } = this.world.pieces.find((p) => p.id === e.piece)!;
+          for (let i = 0; i < 6; i++) this.later.push({ left: i * 0.14, act: () => this.crumbs(o, 14) });
+        }
         if (e.kind === 'pier') { this.dust(x, 2.6, z, 9, 22); this.addRing(x, z, 4, 11, 0.8, 0.5); }
         break;
       case 'crash':

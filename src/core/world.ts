@@ -5,7 +5,7 @@ import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './ma
 import { isUnder, stepDive } from './dive';
 import { wrap } from './math';
 import { waterDepth } from './terrain';
-import { crush, makePieces, stepScenery, type Fire, type Piece } from './scenery';
+import { crush, makePieces, stepScenery, type Fire, type Piece, type Swell } from './scenery';
 import { smoothRoute, stepSupply, type Supply } from './supply';
 import { makeGuns, stepGuns, type Guns } from './guns';
 import { makeZones, stepZones, type Zone } from './zones';
@@ -39,6 +39,7 @@ export class World {
   weather: Weather = 'day';
   pieces: Piece[] = [];
   fires: Fire[] = [];
+  swells: Swell[] = [];
   guns: Guns | null = null;
   supply: Supply | null = null;
   /** The supply ship's course on this map. */
@@ -98,7 +99,7 @@ export class World {
 
   /** Broken things no longer stop boats and shots. */
   refreshObstacles(): void {
-    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden))));
+    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.config.breaks[o.breaks]!.calve || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden))));
     if (this.supply && this.supply.down < 0) this.config.map.obstacles.push(this.supply.block);
   }
 
@@ -198,6 +199,7 @@ export class World {
     this.teamScore = [0, 0];
     this.pieces = makePieces(this);
     this.fires = [];
+    this.swells = [];
     this.supply = null;
     this.guns = makeGuns(this);
     this.route = this.config.map.route ? smoothRoute(this.config.map.route) : [];
@@ -246,6 +248,7 @@ export class World {
       b.z += b.vz * STEP;
       if (isUnder(b)) b.underDistance += Math.hypot(b.vx, b.vz) * STEP;
       crush(this, b, events);
+      if (b.sunk) continue;
       stepCollisions(b, this.config.map, handling, STEP, events, this.sea().level);
 
       if (wasUnder && !isUnder(b)) {

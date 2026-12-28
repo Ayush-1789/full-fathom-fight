@@ -139,7 +139,7 @@ export function makeTanks(map: MapConfig): THREE.Group {
     if (isle.top < 0) continue;
     const b = new Builder<keyof ReturnType<typeof stoneMaterials>>(5);
     const big = Math.min(isle.rx, isle.rz), c = Math.cos(isle.rot), s = Math.sin(isle.rot);
-    const spots: [number, number, number][] = big > 20 ? [[-10, -6, 5.2], [3, -9, 4.4], [-3, 7, 5.6], [12, 5, 4]] : big > 12 ? [[-6, 0, 4], [5, 2, 3.6]] : [[-10, 0, 2.8], [0, 0.4, 3.2], [10, 0, 2.6]];
+    const spots: [number, number, number][] = isle.rz > 34 ? [[-7, -27, 5], [7, -21, 4.4], [-9, -12, 4.4], [9, -6, 4.8], [-9, 11, 5], [7, 14, 4.4], [-1, 27, 5.2]] : big > 20 ? [[-10, -6, 5.2], [3, -9, 4.4], [-3, 7, 5.6], [12, 5, 4]] : big > 12 ? [[-6, 0, 4], [5, 2, 3.6]] : [[-10, 0, 2.8], [0, 0.4, 3.2], [10, 0, 2.6]];
     for (const [lx, lz, r] of spots) {
       const x = lx * c + lz * s, z = -lx * s + lz * c, y = groundHeight(map, isle.x + x, isle.z + z) - 1, h = r * 1.25;
       b.tube('stone', r + 0.7, 1.8, { at: [x, y, z] }, 32).tube('white', r, h, { at: [x, y + h / 2 + 0.6, z] }, 36);
@@ -157,5 +157,33 @@ export function makeTanks(map: MapConfig): THREE.Group {
     part.position.set(isle.x, 0, isle.z);
     g.add(part);
   }
+  return g;
+}
+
+/** Pipes and a walkway high over the canal, from one island to the other. Every boat passes below. */
+export function makeBridge(map: MapConfig): THREE.Group {
+  const [a, b] = ['tanksW', 'tanksE'].map((id) => map.islands.find((i) => i.id === id)!) as [MapConfig['islands'][number], MapConfig['islands'][number]];
+  const dx = b.x - a.x, dz = b.z - a.z, gap = Math.hypot(dx, dz), turn = Math.atan2(dx, dz), half = gap / 2 - 17, y = 15;
+  const m = new Builder<OilMaterial>(4);
+  for (const s of [-1, 1]) {
+    // A tower on each shore
+    for (const x of [-1.9, 1.9]) for (const z of [-1.9, 1.9]) m.strut('yellow', [x * 1.35, -4, s * half + z * 1.35], [x, y + 3, s * half + z], 0.3, 8);
+    for (let h = 2; h < y; h += 4) for (const x of [-2.2, 2.2]) m.strut('yellow', [x, h, s * half - 2], [x, h + 4, s * half + 2], 0.12, 5).strut('yellow', [x, h, s * half + 2], [x, h + 4, s * half - 2], 0.12, 5);
+    // Pipes come down to the tanks.
+    for (const x of [-1.1, 0, 1.1]) m.strut('white', [x, y + 0.9, s * half], [x * 2, 3, s * (half + 9)], 0.34, 10);
+    m.add('alarm', new THREE.SphereGeometry(0.3, 10, 8), { at: [0, y + 4.6, s * half] }, true).box('lamp', [0.5, 0.4, 0.5], { at: [0, y - 0.7, s * (half - 2.5)] });
+  }
+  for (const x of [-1.9, 1.9]) for (const h of [y, y + 2.8]) m.box('yellow', [0.24, 0.24, half * 2], { at: [x, h, 0] });
+  const n = Math.round((half * 2) / 3.4), step = (half * 2) / n;
+  for (let i = 0; i < n; i++) {
+    const z0 = -half + i * step, z1 = z0 + step, up = i % 2;
+    for (const x of [-1.9, 1.9]) m.strut('yellow', [x, up ? y + 2.8 : y, z0], [x, up ? y : y + 2.8, z1], 0.1, 5);
+    m.box('yellow', [3.8, 0.16, 0.16], { at: [0, y, z0] });
+  }
+  for (const x of [-1.1, 0, 1.1]) m.tube(x ? 'white' : 'red', 0.42, half * 2, { at: [x, y + 0.7, 0], turn: [Math.PI / 2, 0, 0] }, 14);
+  m.box('dark', [3.4, 0.1, half * 2], { at: [0, y + 0.12, 0] });
+  const g = m.build(paints(1.4));
+  g.position.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+  g.rotation.y = turn;
   return g;
 }

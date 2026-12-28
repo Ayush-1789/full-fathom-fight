@@ -6,7 +6,7 @@ import { tide } from './materials';
 import { SKY_GLSL, skyUniforms } from './sky';
 
 /** Half the width of the area covered by the depth and foam textures. */
-export const FIELD_HALF = 192;
+export const FIELD_HALF = 212;
 const MAX_RINGS = 10;
 /** Boats close enough to need a shadow on the water. */
 const SHADOWS = 4;
@@ -114,7 +114,7 @@ function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
       const depth = waterDepth(map, x, z);
       let shore = 60;
       for (const ob of map.obstacles) {
-        if (ob.id === 'pier' || ob.breaks) continue;
+        if (ob.breaks && ob.breaks !== 'berg') continue;
         const dx = x - ob.x, dz = z - ob.z;
         let d: number;
         if (ob.kind === 'circle') d = Math.hypot(dx, dz) - ob.r * 0.85;
@@ -142,7 +142,7 @@ function makeGrid(n: number): THREE.BufferGeometry {
   const line = Array.from({ length: n + 1 }, (_, i) => {
     const u = (i / n) * 2 - 1;
     const a = Math.abs(u);
-    return Math.sign(u) * (a < 0.85 ? (a / 0.85) * 190 : 190 + Math.pow((a - 0.85) / 0.15, 2.4) * 2300);
+    return Math.sign(u) * (a < 0.85 ? (a / 0.85) * 205 : 205 + Math.pow((a - 0.85) / 0.15, 2.4) * 2300);
   });
   const pos = new Float32Array((n + 1) * (n + 1) * 3);
   const index = new Uint32Array(n * n * 6);
@@ -172,7 +172,7 @@ export class Water {
 
   constructor(map: MapConfig, sea: SeaConfig, private readonly match: MatchConfig, private readonly phases: readonly number[]) {
     const n = sea.waves.length;
-    this.grids = { high: makeGrid(290), low: makeGrid(190) };
+    this.grids = { high: makeGrid(312), low: makeGrid(204) };
     const material = new THREE.ShaderMaterial({
       transparent: true,
       // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.

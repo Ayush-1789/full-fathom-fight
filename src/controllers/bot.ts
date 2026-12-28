@@ -2,6 +2,7 @@ import { aimTarget, canBeHit, leadPoint } from '../core/combat';
 import { bandAt } from '../core/match';
 import { hitsObstacle, obstacleAt } from '../core/collide';
 import { isUnder, showsBubbles } from '../core/dive';
+import { landing } from '../core/scenery';
 import { clamp, seededRandom, wrap } from '../core/math';
 import { STEP, type World } from '../core/world';
 import { IDLE_INPUT, type BoatInput, type BoatState, type ItemType } from '../core/types';
@@ -262,14 +263,17 @@ export class BotController implements Controller {
     return d < this.world.config.combat.cannon.range - 4 && Math.abs(wrap(Math.atan2(s.x - me.x, s.z - me.z) - me.heading)) < 5 / Math.max(d, 8);
   }
 
-  /** Something explosive is straight ahead, with an enemy beside it and nobody friendly near. */
+  /** Something that explodes or drops ice is straight ahead, with an enemy beside it and nobody friendly near. */
   private fuelShot(me: BoatState): boolean {
     const { breaks, combat } = this.world.config;
     return this.world.pieces.some((p) => {
-      const blast = breaks[p.kind]!.blast, d = Math.hypot(p.o.x - me.x, p.o.z - me.z);
-      if (!blast || p.state !== 'whole' || d > combat.cannon.range - 2 || d < blast.radius * 0.95) return false;
+      const { blast, calve, aimed = combat.cannon.range } = breaks[p.kind]!, d = Math.hypot(p.o.x - me.x, p.o.z - me.z);
+      if (!(blast ?? calve) || p.state !== 'whole' || d > aimed - 2) return false;
+      // Ice comes down on the side that is hit, so keep well away from there.
+      const at = calve ? landing(this.world, p, me.x, me.z) : p.o, reach = blast ? blast.radius * 0.8 : calve!.radius;
+      if (blast ? d < blast.radius * 0.95 : Math.hypot(at.x - me.x, at.z - me.z) < calve!.radius + 8) return false;
       if (Math.abs(wrap(Math.atan2(p.o.x - me.x, p.o.z - me.z) - me.heading)) > (p.o.kind === 'box' ? p.o.hx * 0.8 : p.o.r * 0.7) / d) return false;
-      const close = (b: { x: number; z: number }) => Math.hypot(b.x - p.o.x, b.z - p.o.z) < blast.radius * 0.8;
+      const close = (b: { x: number; z: number }) => Math.hypot(b.x - at.x, b.z - at.z) < reach;
       return [...this.seen.values()].some(close) && !this.world.boats.some((b) => b.id !== me.id && b.team === me.team && !b.sunk && close(b));
     });
   }
@@ -298,12 +302,12 @@ export class BotController implements Controller {
       for (const [d, weight] of [[5, 70], [10, 50], [16, 36], [23, 22], [32, 9]] as const) {
         const x = me.x + Math.sin(h) * d, z = me.z + Math.cos(h) * d;
         const solid = obstacleAt(map, x, z, 2.6, under ? 'divers' : 'boats');
-        // Thin ice only costs some speed.
+        // Thin ice costs some speed and a little health, so go around if that is easy.
         const thin = solid?.breaks && this.world.config.breaks[solid.breaks]!.ram;
         if (this.world.depthAt(x, z) < minDepth || (solid && !thin)) cost += weight;
-        else if (thin) cost += weight * (Math.hypot(me.vx, me.vz) > thin + 2 ? 0.12 : 0.8);
+        else if (thin) cost += weight * (Math.hypot(me.vx, me.vz) > thin + 2 && me.health > 35 ? 0.3 : 0.85);
         if (!under && this.world.fires.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 1)) cost += weight * 0.8;
-        if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.o.x - x, p.o.z - z) < (this.world.config.breaks[p.kind]!.blast ? 24 : p.kind === 'pier' ? 13 : 6))) cost += weight * 0.8;
+        if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.atX - x, p.atZ - z) < (this.world.config.breaks[p.kind]!.blast ? 24 : p.kind === 'pier' || this.world.config.breaks[p.kind]!.calve ? 13 : 6))) cost += weight * 0.8;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;

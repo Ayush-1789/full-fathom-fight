@@ -100,16 +100,20 @@ export interface IslandConfig {
 }
 
 /** `breaks` names the rules in breaks.json for something that can be destroyed. */
-export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean; breaks?: string } & (
+export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean; breaks?: string; /** The way ice falls from it, as a heading. Without this it falls towards whatever hit it. */ face?: number } & (
   | { kind: 'circle'; r: number }
   | { kind: 'box'; hx: number; hz: number; rot: number }
 );
 
 export interface BreakConfig {
   health: number;
+  /** Tall things: the cannon aims up at them and reaches this far. Without this a shell drops at its normal range. */
+  aimed?: number;
   /** Speed at which a boat goes straight through it, and what is left of that speed. */
   ram?: number;
   slow?: number;
+  /** Damage to the hull that goes through it, divided by the mass of the boat. */
+  cost?: number;
   /** Seconds of alarm before it blows up. */
   fuse?: number;
   blast?: { radius: number; damage: number; shove: number; lift: number };
@@ -119,6 +123,8 @@ export interface BreakConfig {
   legs?: { every: number; inset: number; radius: number };
   /** Damage to everyone below when it comes down, divers too. */
   fall?: number;
+  /** It stays where it is, but a block falls off it and lands `reach` metres from its edge. A wave runs out from there. */
+  calve?: { reach: number; radius: number; wave: { radius: number; speed: number; shove: number; lift: number } };
   /** Never breaks. Instead it loses one hidden piece of this kind each time its health runs out. */
   sheds?: string;
   /** Not in the water until something sheds it. Then it floats for `life` seconds. */
@@ -349,7 +355,7 @@ export interface Strike { id: number; by: number; x: number; z: number; left: nu
 export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number; /** Seconds until a rare crate goes under. Only crates of the supply ship have this. */ left?: number }
 
 /** What did the damage. */
-export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire' | 'gun' | 'rocket' | 'wreck';
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire' | 'gun' | 'rocket' | 'wreck' | 'ice' | 'icefall';
 
 export type SurfaceReason = 'released' | 'timeUp' | 'shallow' | 'shockwave';
 export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';

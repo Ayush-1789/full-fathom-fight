@@ -61,7 +61,7 @@ function seat(geometry: THREE.BufferGeometry, place: THREE.Matrix4, ground: (x: 
 }
 
 export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
-  const step = 1.35, half = map.radius + 8, n = Math.ceil((half * 2) / step);
+  const step = 1.35, half = map.radius + 12, n = Math.ceil((half * 2) / step);
   const pos = new Float32Array((n + 1) ** 2 * 3);
   const index: number[] = [];
   for (let j = 0, o = 0; j <= n; j++) {
@@ -181,7 +181,7 @@ export async function addRocks(group: THREE.Group, map: MapConfig, snow = false)
     return 0;
   };
   for (const isle of map.islands) {
-    if (isle.top < 0 || isle.id === 'glacier') continue;
+    if (isle.top < 0 || isle.id.startsWith('glacier')) continue;
     const size = Math.min(isle.rx, isle.rz);
     const around = Math.round((isle.rx + isle.rz) * 0.42);
     for (let i = 0; i < around; i++) {

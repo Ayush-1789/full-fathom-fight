@@ -135,7 +135,7 @@ describe('the supply ship', () => {
       if (!s) continue;
       sailed++;
       nearest = Math.min(nearest, Math.hypot(s.x, s.z));
-      if (Math.hypot(s.x, s.z) > 165) continue;
+      if (Math.hypot(s.x, s.z) > MAPS[id].radius + 5) continue;
       for (const k of [-1, 0, 1]) {
         const x = s.x + Math.sin(s.heading) * 13 * k, z = s.z + Math.cos(s.heading) * 13 * k;
         expect(waterDepth(MAPS[id], x, z) - 2.3, `${id} ${x.toFixed(0)} ${z.toFixed(0)}`).toBeGreaterThan(1.5);

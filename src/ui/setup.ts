@@ -19,8 +19,8 @@ export const MODES: Record<MatchMode, { name: string; line: string; goal: string
 
 export const PLACES: Record<MapId, { name: string; line: string }> = {
   harbour: { name: 'Harbour', line: 'Take the fort guns. Bring down the pier.' },
-  ice: { name: 'Ice bay', line: 'Ram the floes at speed to break through.' },
-  oil: { name: 'Oil field', line: 'Shoot fuel barges and rigs. Then get clear.' },
+  ice: { name: 'Ice bay', line: 'Shoot the tall ice so it falls on them. Ramming floes costs hull.' },
+  oil: { name: 'Oil field', line: 'Fight around the tank islands. Shoot barges and rigs, then get clear.' },
 };
 export const WEATHERS: Record<Weather, { name: string; line: string }> = {
   day: { name: 'Day', line: '' },

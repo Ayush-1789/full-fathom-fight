@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hitsObstacle } from '../src/core/collide';
+import { aimTall } from '../src/core/combat';
+import { damagePieces } from '../src/core/scenery';
 import { waterDepth } from '../src/core/terrain';
 import { IDLE_INPUT, type BoatInput, type GameEvent } from '../src/core/types';
 import { STEP, World } from '../src/core/world';
@@ -51,30 +53,167 @@ describe.each(IDS)('map %s', (id) => {
       expect(open / all, z.id).toBeGreaterThan(0.6);
     }
   });
+
+  it('leaves room to sail: every crate can be reached from every spawn without touching ice', () => {
+    const w = start(id), { map } = w.config, low = w.config.match.tide.drop, step = 2, n = Math.ceil((map.radius * 2) / step) + 1;
+    const cell = (p: { x: number; z: number }) => Math.round((p.z + map.radius) / step) * n + Math.round((p.x + map.radius) / step);
+    const open = Array.from({ length: n * n }, (_, i) => {
+      const x = (i % n) * step - map.radius, z = Math.floor(i / n) * step - map.radius;
+      // Wide enough for two boats side by side.
+      return Math.hypot(x, z) < map.radius && waterDepth(map, x, z) - low > 1 && !hitsObstacle(map, x, z, 5, 'boats');
+    });
+    const seen = new Set([cell(map.spawns[0]!)]);
+    for (const i of seen) for (const j of [i - 1, i + 1, i - n, i + n]) if (open[j]) seen.add(j);
+    for (const p of map.spawns) expect(seen.has(cell(p)), JSON.stringify(p)).toBe(true);
+    for (const p of map.crates) expect(seen.has(cell(p)), JSON.stringify(p)).toBe(true);
+  });
+});
+
+it('no two maps have the same shape', () => {
+  const land = (id: MapId, x: number, z: number) => waterDepth(MAPS[id], x, z) < 1;
+  for (const [a, b] of [['harbour', 'ice'], ['harbour', 'oil'], ['ice', 'oil']] as const) {
+    let both = 0, either = 0;
+    for (let x = -160; x <= 160; x += 4) for (let z = -160; z <= 160; z += 4) {
+      const p = land(a, x, z), q = land(b, x, z);
+      if (p && q) both++;
+      if (p || q) either++;
+    }
+    expect(both / either, `${a} ${b}`).toBeLessThan(0.3);
+  }
+});
+
+describe('falling ice', () => {
+  const hit = (w: World, id: string, x: number, z: number) => {
+    const events: GameEvent[] = [];
+    damagePieces(w, x, z, 1, 45, 0, events);
+    expect(events.find((e) => e.type === 'fuse'), id).toMatchObject({ piece: id });
+    return events[0]!;
+  };
+  const boat = (w: World, id: number, x: number, z: number) => {
+    const b = w.addBoat(id, 'balanced', { x, z, heading: 0 });
+    b.safeFor = 0;
+    return b;
+  };
+
+  it('lands on the side that was hit, on divers too, and the wave throws others', () => {
+    const w = start('ice'), { o } = piece(w, 'bergE'), r = o.kind === 'circle' ? o.r : 0;
+    const under = boat(w, 1, o.x, o.z - r - 7), beside = boat(w, 2, o.x + 24, o.z - r - 7), away = boat(w, 3, o.x + 60, o.z - r - 7), diver = boat(w, 4, o.x - 22, o.z - r - 7);
+    under.divePhase = diver.divePhase = 'under';
+    const at = hit(w, 'bergE', o.x, o.z - r);
+    expect(at.z).toBeCloseTo(o.z - r - 7);
+    run(w, 1.3, { 1: { dive: true }, 4: { dive: true } });
+    expect(under.health).toBe(100);
+    const events = run(w, 1.4, { 1: { dive: true }, 4: { dive: true } });
+    expect(under.health).toBe(55);
+    expect(events.filter((e) => e.type === 'thrown').map((e) => e.boat)).toEqual([2]);
+    expect([beside.health, away.health, diver.health]).toEqual([100, 100, 100]);
+    expect(beside.x).toBeGreaterThan(o.x + 27);
+    // The rest of the iceberg stays, and nothing more falls from it.
+    expect(hitsObstacle(w.config.map, o.x, o.z, 0, 'boats')).toBe(true);
+    const more: GameEvent[] = [];
+    damagePieces(w, o.x, o.z - r, 1, 90, 0, more);
+    expect(more).toEqual([]);
+  });
+
+  it('gives the boat that shot it the sink', () => {
+    const w = start('ice'), { o } = piece(w, 'bergE'), me = boat(w, 0, 6, -150), enemy = boat(w, 1, o.x, o.z - 18);
+    enemy.health = 20;
+    hit(w, 'bergE', o.x, o.z - 11);
+    run(w, 1.5);
+    expect(me.sinks).toBe(1);
+  });
+
+  it('comes off the glacier towards the sea, again and again', () => {
+    const w = start('ice');
+    for (const p of w.pieces.filter((q) => q.kind === 'wall')) {
+      const at = hit(w, p.id, p.o.x, p.o.z);
+      expect(waterDepth(w.config.map, at.x, at.z), p.id).toBeGreaterThan(4);
+    }
+    run(w, 1.5);
+    expect(piece(w, 'wall1').state).toBe('broken');
+    run(w, 41);
+    expect(piece(w, 'wall1').state).toBe('whole');
+  });
+
+  it('breaks the floes it lands on', () => {
+    const w = start('ice'), f = piece(w, 'f10');
+    hit(w, 'wall5', piece(w, 'wall5').o.x, piece(w, 'wall5').o.z);
+    run(w, 1.5);
+    expect(f.state).toBe('broken');
+  });
+
+  it('can be shot down from 90 m, at full speed, without being under it', () => {
+    for (const v of [0, 24]) {
+      const w = start('ice'), p = piece(w, 'bergE'), { o } = p, b = boat(w, 0, o.x + 100, o.z);
+      Object.assign(b, { heading: -Math.PI / 2, vx: -v });
+      const events: GameEvent[] = [];
+      let gap = 0;
+      for (let i = 0; i < 180 && p.state === 'whole'; i++) { events.push(...run(w, STEP, { 0: { fire: true, throttle: v ? 1 : 0 } })); gap = Math.hypot(b.x - p.atX, b.z - p.atZ); }
+      expect(p.state).toBe('fuse');
+      expect(events.filter((e) => e.type === 'fire').length).toBeLessThanOrEqual(4);
+      expect(gap).toBeGreaterThan(38);
+    }
+  });
+
+  it('is only aimed at when no enemy is in front, and never through land', () => {
+    const w = start('ice'), { o } = piece(w, 'bergE'), me = boat(w, 0, o.x + 70, o.z);
+    me.heading = -Math.PI / 2;
+    expect(aimTall(w, me)?.piece.id).toBe('bergE');
+    me.heading = 0;
+    expect(aimTall(w, me)).toBeNull();
+    // The rest of the glacier is behind this part of it.
+    Object.assign(me, { x: 0, z: 108, heading: -Math.PI / 2 });
+    expect(aimTall(w, me)?.piece.id).toBe('wall3');
+    piece(w, 'wall3').state = 'broken';
+    expect(aimTall(w, me)?.piece.id).not.toBe('wall6');
+    // A normal shot into the water still ends at 45 m.
+    expect(w.config.combat.cannon.range).toBe(45);
+  });
+
+  it('is brought down by two cannon hits', () => {
+    const w = start('ice'), { o } = piece(w, 'bergG');
+    boat(w, 0, o.x, o.z - 38);
+    const events = run(w, 3, { 0: { fire: true } });
+    expect(events.filter((e) => e.type === 'shotBlocked').length).toBeGreaterThanOrEqual(2);
+    expect(events.some((e) => e.type === 'fuse')).toBe(true);
+  });
 });
 
 describe('ice', () => {
+  it('costs a heavy boat less than a light one, and can sink a wreck', () => {
+    const left = (type: 'light' | 'heavy', health: number) => {
+      const w = start('ice'), f = piece(w, 'f13'), b = w.addBoat(0, type, { x: f.o.x, z: f.o.z - 12, heading: 0 });
+      Object.assign(b, { health, safeFor: 0, vz: 20 });
+      run(w, 0.6, { 0: { throttle: 1 } });
+      return b;
+    };
+    expect(80 - left('light', 80).health).toBeGreaterThan(130 - left('heavy', 130).health);
+    expect(left('light', 3).sunk).toBe(true);
+  });
+
   it('stops a slow boat, breaks under a fast one and freezes over again', () => {
     const go = (v: number) => {
       const w = start('ice');
-      const f = piece(w, 'f15');
+      const f = piece(w, 'f13');
       const b = w.addBoat(0, 'balanced', { x: f.o.x, z: f.o.z - 14, heading: 0 });
       b.vz = v;
       return { w, f, b, events: run(w, 1, { 0: { throttle: v > 12 ? 1 : 0 } }) };
     };
     expect(go(7).f.state).toBe('whole');
     const fast = go(20);
+    // It costs the hull a little, and the speed too.
     expect(fast.events.some((e) => e.type === 'break')).toBe(true);
     expect(fast.f.state).toBe('broken');
-    expect(fast.b.health).toBe(100);
-    fast.b.x = 120; fast.b.z = -90;
+    expect(fast.b.health).toBe(94);
+    expect(go(7).b.health).toBe(100);
+    fast.b.x = 6; fast.b.z = -150;
     run(fast.w, 41);
     expect(fast.f.state).toBe('whole');
     expect(hitsObstacle(fast.w.config.map, fast.f.o.x, fast.f.o.z, 0, 'boats')).toBe(true);
   });
 
   it('never closes on top of a boat', () => {
-    const w = start('ice'), f = piece(w, 'f15');
+    const w = start('ice'), f = piece(w, 'f13');
     const b = w.addBoat(0, 'balanced', { x: f.o.x, z: f.o.z - 14, heading: 0 });
     b.vz = 20;
     run(w, 1, { 0: { throttle: 1 } });
@@ -85,7 +224,7 @@ describe('ice', () => {
 
 describe('oil rigs', () => {
   it('sound an alarm, then blow up, hurt boats close by and leave burning oil', () => {
-    const w = start('oil'), rig = piece(w, 'rigSouth');
+    const w = start('oil'), rig = piece(w, 'rigC');
     const near = w.addBoat(0, 'balanced', { x: rig.o.x, z: rig.o.z - 20, heading: 0 });
     const far = w.addBoat(1, 'balanced', { x: rig.o.x, z: rig.o.z - 55, heading: 0 });
     near.safeFor = far.safeFor = 0;
@@ -95,12 +234,26 @@ describe('oil rigs', () => {
     const events = run(w, 0.1);
     expect(events.map((e) => e.type)).toContain('fuse');
     expect(near.health).toBe(100);
-    const later = run(w, 2.6);
+    const later = run(w, 2.3);
+    // Waves carry a boat along while it waits.
+    Object.assign(near, { x: rig.o.x, z: rig.o.z - 20 });
+    later.push(...run(w, 0.3));
     expect(later.map((e) => e.type)).toContain('break');
     expect(near.health).toBeLessThan(75);
     expect(far.health).toBe(100);
     expect(w.fires.length).toBeGreaterThan(0);
     expect(hitsObstacle(w.config.map, rig.o.x, rig.o.z, 0, 'boats')).toBe(false);
+  });
+
+  it('can be blown up with three hits from 90 m, at full speed, before the boat is in the blast', () => {
+    const w = start('oil'), rig = piece(w, 'rigC'), b = w.addBoat(0, 'balanced', { x: rig.o.x - 70, z: rig.o.z - 72, heading: Math.PI / 4 });
+    Object.assign(b, { safeFor: 0, vx: 17, vz: 17 });
+    expect(aimTall(w, b)?.piece.id).toBe('rigC');
+    let shots = 0;
+    for (let i = 0; i < 180 && rig.state === 'whole'; i++) shots += run(w, STEP, { 0: { fire: true, throttle: 1 } }).filter((e) => e.type === 'fire').length;
+    expect(rig.state).toBe('fuse');
+    expect(shots).toBeLessThanOrEqual(5);
+    expect(Math.hypot(b.x - rig.o.x, b.z - rig.o.z)).toBeGreaterThan(w.config.breaks.rig!.blast!.radius + 8);
   });
 
   it('burning oil hurts boats on top but not divers', () => {
@@ -118,7 +271,7 @@ describe('oil rigs', () => {
 
   it('stand again in the next match', () => {
     const w = start('oil');
-    piece(w, 'rigSouth').state = 'broken';
+    piece(w, 'rigC').state = 'broken';
     w.refreshObstacles();
     expect(w.config.map.obstacles).toHaveLength(MAPS.oil.obstacles.length - 1);
     w.startMatch();

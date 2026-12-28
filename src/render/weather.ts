@@ -84,6 +84,10 @@ export class Weather {
     mood.uTint.value.set(...look.tint);
     mood.uNight.value = this.storm ? 1 : 0;
     mood.uFlash.value.w = 0;
+    // Shadows cover the whole map, however wide it is.
+    const wide = this.world.config.map.radius + 10;
+    Object.assign(this.sun.shadow.camera, { left: -wide, right: wide, top: wide * 0.53, bottom: -wide * 0.53 });
+    this.sun.shadow.camera.updateProjectionMatrix();
     for (const s of this.spots) s.visible = this.storm;
     this.rain.visible = this.flash.visible = this.storm;
     this.age = 9;

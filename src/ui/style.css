@@ -73,6 +73,8 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 .fill { height: 100%; transform-origin: left; background: #eef2f5; }
 #aim i { position: absolute; width: 58px; height: 58px; margin: -29px; border: 2px solid var(--amber); border-radius: 50%; clip-path: polygon(0 0, 32% 0, 32% 100%, 68% 100%, 68% 0, 100% 0, 100% 100%, 0 100%); opacity: 0; transform: scale(1.5); transition: opacity 0.12s, transform 0.12s; }
 #aim.on i { opacity: 1; transform: none; }
+#aim.tall { filter: drop-shadow(0 0 2px #0a0f14) drop-shadow(0 0 3px #0a0f14); }
+#aim.on.tall::after { content: attr(data-left); position: absolute; left: 0; top: 30px; transform: translateX(-50%); color: var(--amber); font: 700 26px/0.7 var(--head); letter-spacing: 3px; }
 #hit-mark i { position: absolute; width: 26px; height: 26px; margin: -13px; opacity: 0; background: linear-gradient(45deg, transparent 46%, #fff 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, #fff 46% 54%, transparent 54%); }
 #hit-mark.show i { animation: hit 0.28s ease-out; }
 @keyframes hit { from { opacity: 1; transform: scale(1.7); } to { opacity: 0; transform: scale(0.9); } }
@@ -344,6 +346,16 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
   #rotate p { margin: 8px 0 0; font: italic 700 30px var(--head); }
   #rotate small { color: var(--dim); font-size: 15px; }
 }
+
+/* Phones, before full screen. A browser only allows it after a tap. */
+#enter { display: none; }
+.windowed #enter { position: fixed; inset: 0; z-index: 30; display: grid; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: var(--ink); }
+/* The boats fight behind it once they are loaded. */
+.windowed:not([data-mode='loading']) #enter { background: rgb(10 15 20 / 0.62); }
+.windowed:is([data-mode]) :is(#title, #setup, #over, #rotate) { display: none; }
+#enter b { font: italic 700 clamp(34px, 9vw, 58px)/1 var(--head); }
+#enter p { margin: 0; max-width: 34ch; font-size: 17px; }
+#enter p:empty { display: none; }
 
 #loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--ink); font: italic 700 40px var(--head); transition: opacity 0.6s; pointer-events: none; }
 body:not([data-mode='loading']) #loading { opacity: 0; }

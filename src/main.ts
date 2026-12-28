@@ -92,11 +92,31 @@ function setMode(next: Mode): void {
   player.enabled = mode === 'playing';
   panel?.show(mode === 'playing' || mode === 'paused');
   sound.setPaused(mode !== 'playing' && mode !== 'over');
+  askFullScreen();
+}
+
+const STAY = 'full-fathom-fight-stay';
+const canFill = typeof document.documentElement.requestFullscreen === 'function';
+/** The player prefers the page with the browser around it. iPhones cannot leave it, so there the choice is kept. */
+let stay = false;
+try { stay = !canFill && localStorage.getItem(STAY) === 'yes'; } catch { /* Ask again. */ }
+const isFull = () => !!document.fullscreenElement || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+
+/** Phones get a tap screen from the start, because a browser only goes full screen after a tap. It comes back when they leave full screen in a menu. */
+function askFullScreen(): void {
+  const phone = touch.on && matchMedia('(hover: none) and (pointer: coarse)').matches;
+  document.body.classList.toggle('windowed', phone && !stay && !isFull() && mode !== 'playing' && mode !== 'paused');
+}
+
+function stayInPage(): void {
+  stay = true;
+  if (!canFill) try { localStorage.setItem(STAY, 'yes'); } catch { /* Asks again next time. */ }
+  askFullScreen();
 }
 
 /** Phones play better without the browser bars. Not every phone allows it. */
 async function goFullScreen(): Promise<void> {
-  if (!touch.on) return;
+  if (!touch.on || stay) return;
   try {
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
     await (screen.orientation as ScreenOrientation & { lock(way: string): Promise<void> }).lock('landscape');
@@ -147,7 +167,15 @@ press('coach-skip', () => tutorial?.skip());
 press('coach-fight', () => begin('fight'));
 press('coach-menu', toMenu);
 press('touch-pause', () => setMode('paused'));
-press('rotate', () => void goFullScreen());
+press('rotate', () => { stay = false; void goFullScreen(); });
+press('enter-full', () => { void goFullScreen().then(() => { if (!isFull()) stayInPage(); }); });
+press('enter-stay', stayInPage);
+document.addEventListener('fullscreenchange', askFullScreen);
+if (!canFill) {
+  el('enter-full').remove();
+  el('enter-note').textContent = 'For full screen on this phone, open the Share menu, choose Add to Home Screen, and start the game from there.';
+  el('enter-stay').textContent = 'Play here';
+}
 
 /** Shows the chosen keys wherever a key is named. */
 function showKeys(): void {
@@ -306,6 +334,7 @@ function frame(now: number): void {
     mode === 'playing' && !tutorial ? tension(boat, config.boats[boat.type].health, STREAK, world.timed && world.matchTime >= config.match.rush.at) : 0);
 }
 
+askFullScreen();
 void renderer.load().finally(() => {
   setMode('title');
   requestAnimationFrame(frame);
