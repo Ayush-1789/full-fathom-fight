@@ -1,4 +1,5 @@
 import { Peer, type DataConnection } from 'peerjs';
+import { makeCode } from './codes';
 
 /** Two ways to reach one other device: `send` always arrives, `fast` may get lost but never waits. */
 export interface Line {
@@ -13,16 +14,11 @@ export interface Line {
   onClose: () => void;
 }
 
-/** No letters that look alike. */
-const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const PREFIX = 'sea-room-1-';
 /** Only finds the way between two devices. There is no relay on purpose, so a match never runs through a server. */
 const config: RTCConfiguration = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 const FAST = 100;
 const JOIN_SECONDS = 15;
-
-export const makeCode = () => Array.from({ length: 4 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
-export const cleanCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
 
 /** Wraps an open connection. Both sides add the fast channel under the same number, so nothing has to be arranged. */
 function makeLine(c: DataConnection): Line {
@@ -70,7 +66,7 @@ export function hostRoom(onLine: (line: Line) => void): Promise<Room> {
   return new Promise((done, fail) => {
     let tries = 0;
     const open = () => {
-      const code = makeCode();
+      const code = makeCode('device');
       const peer = new Peer(PREFIX + code, { config, debug: 0 });
       let ready = false, closed = false;
       peer.on('open', () => { ready = true; done({ code, close: () => { closed = true; peer.destroy(); } }); });

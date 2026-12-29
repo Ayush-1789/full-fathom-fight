@@ -1,4 +1,5 @@
 import { expect } from 'vitest';
+import { isUnder } from '../src/core/dive';
 import { seededRandom } from '../src/core/math';
 import { IDLE_INPUT, type BoatInput, type GameEvent, type MatchMode, type Weather } from '../src/core/types';
 import { World } from '../src/core/world';
@@ -32,7 +33,7 @@ export class Party {
     const own = { boatId: 0, read: () => ({ ...IDLE_INPUT, ...weave(this.now + 2) }) };
     this.session = new LocalSession(this.world, [own]);
     this.skirmish = new Skirmish(this.world, this.session, own, loadBotSettings());
-    this.host = new Host(this.world, this.session, this.skirmish, 'Ann', 'heavy', { map: 'harbour', weather: 'day', mode: 'solo', bots: true, ...rules }, () => this.now);
+    this.host = new Host(this.world, this.session, this.skirmish, { name: 'Ann', boat: 'heavy' }, { map: 'harbour', weather: 'day', mode: 'solo', bots: true, ...rules }, () => this.now);
   }
 
   private mail(m: unknown, fast: boolean, to: (m: unknown) => void): void {
@@ -108,7 +109,8 @@ export async function sameMatch(map: MapId, mode: MatchMode, weather: Weather): 
       for (const o of p.world.boats) {
         const mine = w.boats.find((q) => q.id === o.id)!;
         expect([mine.team, mine.type, mine.deaths]).toEqual([o.team, o.type, o.deaths]);
-        if (o.id !== g.client.you) expect(Math.hypot(mine.x - o.x, mine.z - o.z)).toBeLessThan(o.safeFor > 0 ? 400 : 4);
+        // Enemies are not told where a diver is.
+        if (o.id !== g.client.you && !isUnder(o)) expect(Math.hypot(mine.x - o.x, mine.z - o.z)).toBeLessThan(o.safeFor > 0 ? 400 : 4);
       }
       expect(w.crates.filter((c) => c.returnsIn === 0).length).toBeGreaterThanOrEqual(p.world.crates.filter((c) => c.returnsIn === 0).length - 1);
       expect(w.mines.length).toBeGreaterThanOrEqual(p.world.mines.length - 1);

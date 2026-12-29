@@ -10,8 +10,8 @@ const TYPES: readonly BoatType[] = ['light', 'balanced', 'heavy'];
 /** A person on another device. */
 export interface Seat { type: BoatType; team: number; driver: Controller }
 
-/** Other people in the match. Bots take the places that are left, or nobody does. */
-export interface Party { ownTeam: number; bots: boolean; seats: Seat[] }
+/** Other people in the match. Bots take the places that are left, or nobody does. Without an own team nobody plays at this device, as on a server. */
+export interface Party { ownTeam: number | null; bots: boolean; seats: Seat[] }
 
 /** Fills the bay with people and bots and starts matches. Boat 0 is the player at this device. */
 export class Skirmish {
@@ -33,6 +33,15 @@ export class Skirmish {
     return this.demo ? [] : this.party?.seats ?? [];
   }
 
+  /** Boat 0 is as free as the others. */
+  private get unmanned(): boolean {
+    return !this.demo && this.party?.ownTeam === null;
+  }
+
+  private get ids(): number[] {
+    return Array.from({ length: this.settings.maxBoats }, (_, i) => i).filter((id) => this.unmanned || id !== this.player.boatId);
+  }
+
   /** Starts a match with a timer. In a demo there is no timer, and a bot drives the player's boat too. */
   restart(demo = false): void {
     this.demo = demo;
@@ -40,7 +49,8 @@ export class Skirmish {
     if (demo) this.world.clear(); else this.world.startMatch(this.mode);
     this.pickTeams();
     const { spawn, spawns } = this.world.config.map, me = this.player.boatId;
-    if (this.world.mode === 'solo') this.put(me, this.type, spawn);
+    if (this.unmanned) { /* Only the others. */ }
+    else if (this.world.mode === 'solo') this.put(me, this.type, spawn);
     else this.put(me, this.type, [...spawns].sort((a, b) => (a.x - b.x) * (this.teamOf(me) === 0 ? 1 : -1))[0]!);
     for (const s of this.others) this.put(s.driver.boatId, s.type, this.startOf(s.driver.boatId));
     this.bots = [];
@@ -53,10 +63,10 @@ export class Skirmish {
     const me = this.player.boatId, half = this.settings.maxBoats / 2;
     // Other captains join the player's side in every match.
     const random = seededRandom(this.world.seed + this.world.round * 977);
-    const ids = Array.from({ length: this.settings.maxBoats - 1 }, (_, i) => i + 1).map((id) => ({ id, at: random() })).sort((a, b) => a.at - b.at).map((o) => o.id);
+    const ids = this.ids.map((id) => ({ id, at: random() })).sort((a, b) => a.at - b.at).map((o) => o.id);
     const count = [0, 0];
     const join = (id: number, team: number) => { this.teams.set(id, team); count[team]!++; };
-    join(me, this.demo ? 0 : this.party?.ownTeam ?? 0);
+    if (!this.unmanned) join(me, this.demo ? 0 : this.party?.ownTeam ?? 0);
     for (const s of this.others) join(s.driver.boatId, s.team);
     for (const id of ids) if (!this.teams.has(id)) join(id, count[0]! < half ? 0 : 1);
   }
@@ -100,7 +110,7 @@ export class Skirmish {
     // Captains mostly take their usual boat, and now and then another one.
     const random = seededRandom(this.world.seed + this.world.round * 131);
     const people = this.others.map((s) => s.driver.boatId), party = this.demo ? null : this.party;
-    const free = Array.from({ length: this.settings.maxBoats - 1 }, (_, i) => i + 1).filter((id) => !people.includes(id));
+    const free = this.ids.filter((id) => !people.includes(id));
     const ids = free.slice(0, party ? (party.bots ? free.length : 0) : this.settings.count);
     for (const b of this.bots) if (!ids.includes(b.boatId) && !people.includes(b.boatId)) this.world.removeBoat(b.boatId);
     this.bots = this.bots.filter((b) => ids.includes(b.boatId));
@@ -114,7 +124,7 @@ export class Skirmish {
   }
 
   private drive(): void {
-    this.session.controllers = [this.driver, ...this.others.map((s) => s.driver), ...this.bots];
+    this.session.controllers = [...(this.unmanned ? [] : [this.driver]), ...this.others.map((s) => s.driver), ...this.bots];
   }
 
   /** Someone joins during a match. They get back the boat they had, or start in a new one. */

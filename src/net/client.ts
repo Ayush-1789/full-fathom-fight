@@ -1,6 +1,7 @@
 import type { BoatType } from '../core/types';
 import type { World } from '../core/world';
 import type { Controller } from '../session/localSession';
+import { RoomGone } from './codes';
 import { GuestSession } from './guest';
 import type { Line } from './room';
 import { versionOf, type Member, type Rules, type ToGuest, type ToHost } from './wire';
@@ -15,6 +16,8 @@ export interface Quality { grade: 'good' | 'fair' | 'poor'; ping: number | null;
 /** This device in somebody else's room: the lobby, the match, and coming back after the connection drops. */
 export class Client {
   you = -1;
+  /** Who chooses the match and starts it. */
+  lead = -1;
   members: Member[] = [];
   rules: Rules | null = null;
   playing = false;
@@ -23,11 +26,14 @@ export class Client {
   onLobby: () => void = () => {};
   /** A match starts, or goes on after a break. */
   onStart: (m: Extract<ToGuest, { k: 'start' }>) => void = () => {};
+  /** Someone came or left during a match. */
+  onNews: (text: string) => void = () => {};
   /** Something is wrong right now, or null when all is well. */
   onTrouble: (text: string | null) => void = () => {};
   onEnd: (why: string) => void = () => {};
   private line: Line | null = null;
   private heard = 0;
+  private ticked = 0;
   private ended = false;
   private lostAt: number | null = null;
   private dialling = false;
@@ -37,13 +43,13 @@ export class Client {
   private seen = { received: 0, lost: 0, at: 0 };
 
   /** `dial` opens a connection to the room. */
-  constructor(private readonly dial: () => Promise<Line>, private readonly name: string, private boat: BoatType, private readonly token: string, private readonly now: () => number = () => performance.now() / 1000) {}
+  constructor(private readonly dial: () => Promise<Line>, private readonly name: string, private boat: BoatType, private readonly token: string, private readonly now: () => number = () => performance.now() / 1000, private readonly other: 'host' | 'server' = 'host') {}
 
   /** Resolves when the lobby is there, and fails with a reason to show. */
   async join(): Promise<void> {
     this.take(await this.dial());
     await new Promise<void>((done, fail) => {
-      const timer = setTimeout(() => { this.leave(); fail(new Error('The host did not answer. Try again.')); }, 8000);
+      const timer = setTimeout(() => { this.leave(); fail(new Error(`The ${this.other} did not answer. Try again.`)); }, 8000);
       const { onLobby, onEnd } = this;
       const back = () => { clearTimeout(timer); this.onLobby = onLobby; this.onEnd = onEnd; };
       this.onLobby = () => { back(); done(); };
@@ -75,12 +81,14 @@ export class Client {
     if (!m || this.ended) return;
     this.heard = this.now();
     switch (m.k) {
-      case 'no': this.end(m.why === 'full' ? 'That game is full.' : 'Your game and the host\'s are different versions. Reload the page on both devices.'); return;
-      case 'bye': this.end('The host has ended the game.'); return;
+      case 'no': this.end(m.why === 'full' ? 'That game is full.' : this.other === 'server' ? 'The page and the server have different versions of the game. Reload the page, or host on this device.' : 'Your game and the host\'s are different versions. Reload the page on both devices.'); return;
+      case 'bye': this.end(m.why === 'idle' ? 'The room was closed because nobody was playing.' : m.why === 'restart' ? 'The server is being updated. Open a new room in a minute.' : 'The host has ended the game.'); return;
+      case 'news': this.onNews(m.text); return;
+      case 'room': return;
       case 'pong': this.pings.push((this.now() - m.at) * 1000); return;
       case 'lobby':
         this.lostAt = null;
-        Object.assign(this, { you: m.you, members: m.members, rules: m.rules, playing: m.playing });
+        Object.assign(this, { you: m.you, lead: m.lead, members: m.members, rules: m.rules, playing: m.playing });
         if (!m.playing) this.match = null;
         this.onLobby();
         return;
@@ -96,27 +104,35 @@ export class Client {
   }
 
   setBoat(boat: BoatType): void { this.boat = boat; this.say({ k: 'boat', boat }); }
-  setTeam(team: number): void { this.say({ k: 'team', team }); }
+  setTeam(id: number, team: number): void { this.say({ k: 'team', team, id }); }
+  /** These two only work for whoever leads. */
+  setRules(rules: Rules): void { this.say({ k: 'rules', rules }); }
+  go(to: 'match' | 'lobby'): void { this.say({ k: 'go', to }); }
 
   /** Call about twice a second. Watches the connection and restores it. */
   tick(): void {
     if (this.ended) return;
-    const now = this.now(), silent = now - this.heard;
+    const now = this.now(), slept = now - (this.ticked || now);
+    this.ticked = now;
+    // This page was asleep, so the silence was not the other side's fault.
+    if (slept > 5) { this.heard += slept; if (this.lostAt !== null) this.lostAt += slept; }
+    const silent = now - this.heard;
     this.line?.fast({ k: 'ping', at: now } satisfies ToHost);
-    if (this.line && silent > 6 && !this.line.alive()) { const { line } = this; this.drop(); line.close(); }
-    if (silent > WAIT_FOR_HOST) { this.end('The host did not come back.'); return; }
+    // A server never sleeps in the middle of a room, but a phone that hosts may.
+    if (this.line && silent > 6 && (this.other === 'server' || !this.line.alive())) { const { line } = this; this.drop(); line.close(); }
+    if (silent > WAIT_FOR_HOST) { this.end(`The ${this.other} did not come back.`); return; }
     if (this.lostAt !== null) {
-      if (now - this.lostAt > PATIENCE) { this.end('The connection to the host was lost.'); return; }
+      if (now - this.lostAt > PATIENCE) { this.end(`The connection to the ${this.other} was lost.`); return; }
       if (!this.line && !this.dialling && now >= this.nextDial) void this.again();
     }
     this.measure(now);
-    const text = this.lostAt !== null ? 'Connection lost. Trying again' : silent > 1.8 ? 'Waiting for the host' : null;
+    const text = this.lostAt !== null ? 'Connection lost. Trying again' : silent > 1.8 ? `Waiting for the ${this.other}` : null;
     if (text !== this.trouble) this.onTrouble((this.trouble = text));
   }
 
   private async again(): Promise<void> {
     this.dialling = true;
-    try { this.take(await this.dial()); } catch { this.nextDial = this.now() + 2; }
+    try { this.take(await this.dial()); } catch (e) { if (e instanceof RoomGone) this.end('This room is gone. Open a new one.'); else this.nextDial = this.now() + 2; }
     this.dialling = false;
   }
 

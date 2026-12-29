@@ -208,9 +208,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 .field input { width: 10.5em; padding: 8px 14px 9px; border: 1px solid var(--line); border-radius: 3px; background: rgb(9 14 19 / 0.8); color: var(--text); font: 700 24px var(--head); user-select: text; -webkit-user-select: text; }
 #friend-code { width: 6.5em; letter-spacing: 0.16em; text-transform: uppercase; }
 .field input::placeholder { color: #66737f; }
-.ways { display: grid; grid-template-columns: auto minmax(0, 40ch); gap: 18px 48px; align-items: end; }
+.ways { display: grid; grid-template-columns: auto minmax(0, 54ch); gap: 18px 48px; align-items: start; }
 .ways form { display: flex; gap: 10px; align-items: end; }
-.ways p { margin: 0 0 10px; color: #c9d3db; }
+.ways p { margin: 0; color: #c9d3db; }
+#friends-new { display: grid; gap: 9px; }
+#friends-new .buttons { margin: 0; }
+#friends-server[hidden] { display: none; }
 #friends-join button { padding: 7px 34px 9px; font-size: 26px; }
 #friends-note { margin: 0; min-height: 1.4em; color: #ffbf92; font-size: 18px; }
 [data-mode='lobby'] #lobby { display: grid; grid-template-columns: 210px minmax(0, 360px) minmax(0, 500px); gap: 20px 46px; align-content: center; align-items: start; }
@@ -404,7 +407,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
   .field { font-size: 15px; }
   .field input { padding: 5px 12px 6px; font-size: 20px; }
   .ways { gap: 10px 28px; }
-  .ways p { font-size: 14px; margin-bottom: 7px; }
+  .ways p { font-size: 14px; }
+  #friends-new { gap: 6px; }
   #friends-join button { padding: 5px 24px 7px; font-size: 20px; }
   #friends-note { font-size: 15px; }
   [data-mode='lobby'] #lobby { grid-template-columns: 116px minmax(0, 1fr) minmax(0, 1.25fr); gap: 0 20px; }

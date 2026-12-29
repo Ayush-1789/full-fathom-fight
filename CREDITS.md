@@ -57,6 +57,7 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 | lil-gui | Tuning panel | MIT |
 | PeerJS | Finding friends' devices | MIT |
 | qrcode-generator | QR code of an invitation | MIT |
+| ws | Connections of the game server | MIT |
 
 ## Made in code for this game
 

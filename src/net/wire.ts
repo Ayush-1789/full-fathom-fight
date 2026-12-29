@@ -1,8 +1,9 @@
+import { isUnder, showsBubbles } from '../core/dive';
 import type { Fire } from '../core/scenery';
 import { clamp } from '../core/math';
 import type { BoatInput, BoatState, BoatType, Crate, GameEvent, Harpoon, MatchMode, Mine, Shot, Strike, Tether, Torpedo, Weather } from '../core/types';
 import type { World } from '../core/world';
-import { loadGameConfig, type MapId } from '../data';
+import { loadGameConfig, MAPS, type MapId } from '../data';
 
 /** Everything two devices say to each other. */
 
@@ -17,26 +18,32 @@ export interface PieceNews { at: number; state: 'whole' | 'fuse' | 'broken'; hea
 export interface Lists { mines?: Mine[]; crates?: Crate[]; fires?: Fire[]; pieces?: PieceNews[] }
 
 export type ToGuest =
-  | { k: 'lobby'; you: number; members: Member[]; rules: Rules; playing: boolean }
+  /** The first word of a server: the code of the room, or null when there is no such room or no place for one more. */
+  | { k: 'room'; code: string | null }
+  /** `lead` is who chooses the match and starts it. */
+  | { k: 'lobby'; you: number; lead: number; members: Member[]; rules: Rules; playing: boolean }
+  | { k: 'news'; text: string }
   | { k: 'start'; you: number; rules: Rules; clock: Clock }
   | { k: 'snap'; n: number; t: number; a: number; o: Row; b: Row[]; s: Row[]; w: Row[]; h: Row[]; r: Row[]; e: Row[]; u: Row | 0; g: Row | 0; z: Row[]; p: [number, number] }
   | { k: 'lists'; t: number; l: Lists }
   | { k: 'events'; t: number; e: GameEvent[] }
   | { k: 'pong'; at: number }
   | { k: 'no'; why: 'full' | 'version' }
-  | { k: 'bye' };
+  | { k: 'bye'; why?: 'idle' | 'restart' };
 /** Inputs `n - i.length + 1` to `n`. The last few are repeated, so one lost message does no harm. */
 export type ToHost =
   | { k: 'hello'; name: string; boat: BoatType; token: string; version: string }
   | { k: 'boat'; boat: BoatType }
-  | { k: 'team'; team: number }
+  | { k: 'team'; team: number; id?: number }
+  | { k: 'rules'; rules: Rules }
+  | { k: 'go'; to: 'match' | 'lobby' }
   | { k: 'input'; n: number; i: number[][] }
   | { k: 'ping'; at: number }
   | { k: 'bye' };
 
 /** Changes with every change to the numbers or messages, so an old page is told to reload. */
 export function versionOf(): string {
-  const text = `2${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
+  const text = `3${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
   let h = 7;
   for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
   return String(h >>> 0);
@@ -74,14 +81,26 @@ const unpack = <T extends object>(row: Row, like: T, keys = Object.keys(like) as
 /** One moment of the match, as the host knows it. */
 export interface Snap { n: number; tick: number; ack: number; boats: BoatState[]; shots: Shot[]; torpedoes: Torpedo[]; harpoons: Harpoon[]; strikes: Strike[]; tethers: Tether[]; ship: Ship | null; post: Post | null; holds: Hold[]; score: [number, number] }
 
-/** Makes the message for one guest after the other. Most of it is the same for all. */
-export function snapFor(w: World, n: number): (id: number, ack: number) => ToGuest {
-  const boats = w.boats.map((b) => ({ id: b.id, row: pack(b, NO_BOAT, 100, SEEN_KEYS) }));
+/** Where each boat was last seen. */
+export type Sightings = Map<number, Pick<BoatState, 'x' | 'y' | 'z' | 'heading'>>;
+
+/**
+ * Makes the message for one guest after the other. Most of it is the same for all. Enemies of a
+ * diver without bubbles only get told where it was last seen, so no trick can show where it is.
+ */
+export function snapFor(w: World, n: number, seen: Sightings = new Map()): (id: number, ack: number) => ToGuest {
+  const boats = w.boats.map((b) => {
+    const row = pack(b, NO_BOAT, 100, SEEN_KEYS), last = seen.get(b.id);
+    const hidden = !b.sunk && isUnder(b) && b.divePhase !== 'surfacing' && !showsBubbles(b, w.config.dive) && !w.lit(b, w.time);
+    if (hidden && last) return { b, row, veiled: pack({ ...b, ...last, vx: 0, vy: 0, vz: 0, yawRate: 0 }, NO_BOAT, 100, SEEN_KEYS) };
+    seen.set(b.id, { x: b.x, y: b.y, z: b.z, heading: b.heading });
+    return { b, row, veiled: row };
+  });
   const same = {
     s: w.shots.map((s) => pack(s, SHOT, 100)), w: w.torpedoes.map((s) => pack(s, TORPEDO)), h: w.harpoons.map((s) => pack(s, HARPOON)), r: w.strikes.map((s) => pack(s, STRIKE, 100)), e: w.tethers.map((s) => pack(s, TETHER, 100)),
     u: w.supply ? pack<Ship>(w.supply, SHIP, 100) : 0 as const, g: w.guns ? pack<Post>(w.guns, POST, 100) : 0 as const, z: w.zones.map((z) => pack<Hold>(z, HOLD, 100)), p: w.teamScore.map((v) => Math.floor(v)) as [number, number],
   };
-  return (id, ack) => ({ k: 'snap', n, t: w.tick, a: ack, o: pack(w.boats.find((b) => b.id === id)!, NO_BOAT, 1e4), b: boats.filter((b) => b.id !== id).map((b) => b.row), ...same });
+  return (id, ack) => ({ k: 'snap', n, t: w.tick, a: ack, o: pack(w.boats.find((b) => b.id === id)!, NO_BOAT, 1e4), b: boats.filter((o) => o.b.id !== id).map((o) => (w.foe(id, o.b) ? o.veiled : o.row)), ...same });
 }
 
 export const openSnap = (m: Extract<ToGuest, { k: 'snap' }>): Snap => ({
@@ -130,6 +149,17 @@ export function openInput(list: unknown): BoatInput {
   const [a, b, c] = Array.isArray(list) ? list.map((v) => (Number.isFinite(v) ? (v as number) : 0)) : [];
   const bits = c ?? 0;
   return { steer: clamp(a ?? 0, -1, 1), throttle: clamp(b ?? 0, -1, 1), drift: !!(bits & 1), dive: !!(bits & 2), fire: !!(bits & 4), item: !!(bits & 8) };
+}
+
+/** Rules from another device. Anything unknown stays as it was. */
+export function cleanRules(raw: unknown, old: Rules): Rules {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Rules>;
+  return {
+    map: Object.hasOwn(MAPS, String(r.map)) ? r.map! : old.map,
+    weather: r.weather === 'day' || r.weather === 'storm' ? r.weather : old.weather,
+    mode: r.mode === 'solo' || r.mode === 'teams' || r.mode === 'zones' ? r.mode : old.mode,
+    bots: typeof r.bots === 'boolean' ? r.bots : old.bots,
+  };
 }
 
 /** A name somebody typed: one short line. */

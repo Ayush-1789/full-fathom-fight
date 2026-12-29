@@ -7,6 +7,8 @@ const people = new Map<number, string>();
 export function setPeople(list: readonly { id: number; name: string }[]): void {
   people.clear();
   for (const p of list) people.set(p.id, p.name);
+  // A room on the server can have a bot in the boat that is "You" when playing alone.
+  if (list.length && !people.has(0)) people.set(0, 'Nomad');
 }
 
 /** Whether a bot captain drives this boat, with its own voice and habits. */

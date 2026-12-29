@@ -15,7 +15,9 @@ import { World } from './core/world';
 import { loadBotSettings, loadGameConfig, MAPS, ROSTER } from './data';
 import { GameRenderer, type Graphics } from './render/gameRenderer';
 import type { Client } from './net/client';
+import { cleanCode, isServerCode } from './net/codes';
 import type { Host } from './net/host';
+import { dialServer, hasServer } from './net/server';
 import type { Rules } from './net/wire';
 import { LocalSession } from './session/localSession';
 import { Replay } from './session/replay';
@@ -227,6 +229,8 @@ class Online {
   private attempt = 0;
 
   get on(): boolean { return !!this.host || !!this.client; }
+  /** Whether this player chooses the match and starts it. */
+  get leads(): boolean { return !!this.host || (!!this.client && this.client.lead === this.client.you); }
   get match() { return this.client?.match ?? null; }
   get rules(): Rules | null { return this.host?.rules ?? this.client?.rules ?? null; }
   private get members() { return this.host?.members ?? this.client?.members ?? []; }
@@ -236,6 +240,9 @@ class Online {
     press('friends-open', () => { this.note(''); setMode('friends'); });
     press('friends-back', () => { this.attempt++; this.busy(false); setMode('title'); });
     press('friends-host', () => { void sound.start(); void goFullScreen(); void this.open(); });
+    press('friends-server', () => { void sound.start(); void goFullScreen(); void this.enter('new'); });
+    el('friends-server').hidden = !hasServer;
+    text('friends-how', hasServer ? 'On this device works without the server, best on the same Wi-Fi. The strongest device should host.' : 'The match runs on this device, so the strongest one should host.');
     el('friends-join').addEventListener('submit', (e) => {
       e.preventDefault();
       (document.activeElement as HTMLElement | null)?.blur();
@@ -245,8 +252,8 @@ class Online {
     });
     press('lobby-start', () => this.start());
     press('lobby-leave', () => this.leave());
-    this.lobby.onRules = (rules) => this.host?.setRules(rules);
-    this.lobby.onTeam = (id, team) => { if (this.host) this.host.setTeam(id, team); else this.client?.setTeam(team); };
+    this.lobby.onRules = (rules) => { if (this.host) this.host.setRules(rules); else this.client?.setRules(rules); };
+    this.lobby.onTeam = (id, team) => { if (this.host) this.host.setTeam(id, team); else this.client?.setTeam(id, team); };
     this.lobby.onBoat = (boat) => {
       skirmish.choose(boat);
       if (this.host) { this.host.members[0]!.boat = boat; this.host.changed(); } else this.client?.setBoat(boat);
@@ -265,7 +272,7 @@ class Online {
   }
 
   private note(value: string): void { text('friends-note', value); }
-  private busy(on: boolean): void { for (const id of ['friends-host', 'friend-code', 'friend-name']) (el(id) as HTMLButtonElement).disabled = on; (el('friends-join').querySelector('button') as HTMLButtonElement).disabled = on; }
+  private busy(on: boolean): void { for (const id of ['friends-host', 'friends-server', 'friend-code', 'friend-name']) (el(id) as HTMLButtonElement).disabled = on; (el('friends-join').querySelector('button') as HTMLButtonElement).disabled = on; }
 
   private async open(): Promise<void> {
     const mine = ++this.attempt;
@@ -274,7 +281,7 @@ class Online {
     try {
       const [{ hostRoom }, { Host }] = await Promise.all([import('./net/room'), import('./net/host')]);
       const { map, weather, mode: kind, boat } = setup.choice;
-      const host = new Host(world, session, skirmish, this.lobby.name, boat, { map, weather, mode: kind, bots: true });
+      const host = new Host(world, session, skirmish, { name: this.lobby.name, boat }, { map, weather, mode: kind, bots: true });
       const room = await hostRoom((line) => host.add(line));
       if (mine !== this.attempt) { room.close(); return; }
       this.host = host;
@@ -296,14 +303,28 @@ class Online {
   }
 
   private async join(typed: string): Promise<void> {
-    const mine = ++this.attempt;
+    const code = cleanCode(typed);
+    if (code.length !== 4) this.note('The code has 4 letters.');
+    else if (isServerCode(code) && !hasServer) this.note(`There is no game with the code ${code}.`);
+    else await this.enter(code);
+  }
+
+  /** Into a friend's room, or with `new` into an own one on the server. */
+  private async enter(asked: string): Promise<void> {
+    const mine = ++this.attempt, fresh = asked === 'new', server = fresh || isServerCode(asked);
+    let code = asked;
+    this.busy(true);
+    this.note(fresh ? 'Opening a room' : 'Joining');
+    const slow = window.setTimeout(() => { if (server && mine === this.attempt) this.note('Waking up the server. This can take a few seconds.'); }, 2000);
     try {
-      const [{ cleanCode, joinRoom }, { Client }] = await Promise.all([import('./net/room'), import('./net/client')]);
-      const code = cleanCode(typed);
-      if (code.length !== 4) { this.note('The code has 4 letters.'); return; }
-      this.busy(true);
-      this.note('Joining');
-      const client = new Client(() => joinRoom(code), this.lobby.name, setup.choice.boat, this.token());
+      const { Client } = await import('./net/client');
+      const dial = async () => {
+        if (!server) return (await import('./net/room')).joinRoom(code);
+        const got = await dialServer(code);
+        this.code = code = got.code;
+        return got.line;
+      };
+      const client = new Client(dial, this.lobby.name, setup.choice.boat, this.token(), undefined, server ? 'server' : 'host');
       client.onLobby = () => {
         if (client !== this.client) return;
         this.changed();
@@ -317,6 +338,7 @@ class Online {
         setMe(m.you);
         enter(!again);
       };
+      client.onNews = (line) => hud.note(line);
       client.onTrouble = (t) => { el('trouble').hidden = !t; text('trouble', t ?? ''); };
       client.onEnd = (why) => { if (client === this.client) { this.stop(); this.note(why); toMenu('friends'); } };
       // The lobby and even the start of a match can arrive before joining is reported as done.
@@ -324,8 +346,11 @@ class Online {
       this.client = client;
       try { await client.join(); } catch (e) { if (this.client === client) this.client = null; throw e; }
       if (mine !== this.attempt) { client.leave(); if (this.client === client) this.client = null; return; }
+      const { map, weather, mode: kind } = setup.choice;
+      if (fresh) client.setRules({ map, weather, mode: kind, bots: true });
       this.begin();
-    } catch (e) { if (mine === this.attempt) this.note((e as Error).message); }
+    } catch (e) { if (mine === this.attempt) this.note(`${(e as Error).message}${fresh ? ' You can still host on this device.' : ''}`); }
+    clearTimeout(slow);
     if (mine === this.attempt) this.busy(false);
   }
 
@@ -342,7 +367,6 @@ class Online {
   private begin(): void {
     this.note('');
     document.body.classList.add('online');
-    document.body.classList.toggle('guest', !!this.client);
     text('pause-title', 'Menu');
     text('restart', 'Back to lobby');
     text('over-boat', 'Back to lobby');
@@ -359,12 +383,14 @@ class Online {
     const { rules } = this;
     if (!rules || !document.body.classList.contains('online')) return;
     setPeople(this.members);
+    document.body.classList.toggle('guest', !this.leads);
     const at = location.hostname === 'localhost' && __WIFI_ADDRESS__ ? `${location.protocol}//${__WIFI_ADDRESS__}:${location.port}` : location.origin;
-    this.lobby.show({ you: this.client?.you ?? PLAYER, members: this.members, rules, code: this.code, link: `${at}${location.pathname}?join=${this.code}`, playing: this.host?.playing ?? this.client!.playing });
+    this.lobby.show({ you: this.client?.you ?? PLAYER, lead: this.client?.lead ?? PLAYER, members: this.members, rules, code: this.code, link: `${at}${location.pathname}?join=${this.code}`, playing: this.host?.playing ?? this.client!.playing });
     if (mode === 'lobby' && choosePlace()) { skirmish.restart(true); renderer.reset(); }
   }
 
   start(): void {
+    if (this.leads) this.client?.go('match');
     if (!this.host) return;
     const { place, weather } = world;
     this.host.start();
@@ -374,6 +400,7 @@ class Online {
 
   /** Everybody back to the lobby. */
   gather(): void {
+    if (this.leads) this.client?.go('lobby');
     if (!this.host) return;
     this.host.gather();
     toMenu('lobby');
@@ -482,7 +509,7 @@ addEventListener('keydown', (e) => {
       e.preventDefault();
       if (mode === 'title') setMode('setup');
       else if (!online.on) begin('fight');
-      else if (online.host) online.start();
+      else online.start();
     }
     return;
   }

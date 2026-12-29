@@ -82,7 +82,7 @@ describe('a match on several devices', () => {
     expect(p.host.members).toHaveLength(8);
     expect(ninth.ends).toEqual(['That game is full.']);
     for (const t of [0, 1]) expect(p.host.members.filter((m) => m.team === t)).toHaveLength(4);
-    all[0]!.client.setTeam(1 - p.host.members[1]!.team);
+    all[0]!.client.setTeam(all[0]!.client.you, 1 - p.host.members[1]!.team);
     await p.run(0.2);
     for (const t of [0, 1]) expect(p.host.members.filter((m) => m.team === t)).toHaveLength(4);
     p.host.start();

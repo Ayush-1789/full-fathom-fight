@@ -1,5 +1,5 @@
 [
-  { "name": "You",     "color": "#ff6a1f" },
+  { "name": "You",     "color": "#ff6a1f", "style": "chaser", "boat": "balanced" },
   { "name": "Viper",   "color": "#2fb36b", "style": "ambusher", "boat": "balanced", "line": "strikes from below", "habits": { "ambush": 1, "dive": 0.9, "keep": 10 } },
   { "name": "Kraken",  "color": "#8a4fd0", "style": "ambusher", "boat": "heavy",    "line": "drags boats in close", "habits": { "ram": 0.8, "keep": 0, "ambush": 0.5, "likes": ["harpoon", "shockwave"] } },
   { "name": "Hammer",  "color": "#d8a21a", "style": "chaser",   "boat": "heavy",    "line": "rams first, shoots later", "habits": { "crate": 0.1, "dive": 0.25, "ambush": 0.05 } },

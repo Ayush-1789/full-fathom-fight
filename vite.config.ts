@@ -7,5 +7,7 @@ const onWifi = () => Object.values(networkInterfaces()).flat().find((n) => n?.fa
 export default defineConfig(({ command }) => ({
   define: { __WIFI_ADDRESS__: JSON.stringify(command === 'serve' ? onWifi() : '') },
   base: './',
+  // While developing, the game server runs next to the page: npm run server.
+  server: { proxy: { '/server': { target: 'ws://localhost:8787', ws: true } } },
   build: { chunkSizeWarningLimit: 900 },
 }));

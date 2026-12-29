@@ -18,6 +18,7 @@ npm run dev      # opens the game in your browser
 | `npm test` | Runs the rule tests |
 | `npm run typecheck` | Checks types. The core is checked without browser types |
 | `npm run wifi` | Like `npm run dev`, but other devices on the same Wi-Fi can open it too, to test playing together |
+| `npm run server` | Builds and starts the game server on this computer |
 | `npm run build` | Makes the release version in `dist/` |
 | `npm run preview` | Opens the release version |
 
@@ -63,12 +64,29 @@ Your crew and the other captains talk over the radio, with the words on screen. 
 
 ## Playing with friends
 
-**Play with friends** on the title screen. One player hosts and gets a code of 4 letters, a QR code and a link. Up to 7 friends join with any of them, also in the middle of a match. The host chooses the map, weather and kind of match, and bots take the empty boats if wanted.
+**Play with friends** on the title screen. One player opens a room and gets a code of 4 letters, a QR code and a link. Up to 7 friends join with any of them, also in the middle of a match. The host chooses the map, weather and kind of match, and bots take the empty boats if wanted.
+
+There are two ways, and the first letter of the code tells the game which one it is.
+
+**Open a room** runs the match on the game server, so it works on any network. **Host on this device** needs no server:
 
 - The match runs on the host's device, and the others talk to it directly (WebRTC). [PeerJS](https://peerjs.com)'s free service is only used to find each other, and a Google STUN server to find the way between two networks. There is no relay, so some networks that keep devices apart, such as guest Wi-Fi, do not work.
-- The own boat moves at once on every device and is corrected by the host. Everybody else is shown about 0.1 seconds late.
+
+In both ways:
+
+- The own boat moves at once on every device and is corrected by the host or server. Everybody else is shown about 0.1 seconds late.
 - When somebody drops out, a bot takes over the boat. The game keeps trying for 40 seconds to get back in, with the same boat and score.
-- When the host leaves, the match ends for everyone.
+- Enemies of a diver without bubbles are not told where it is.
+- When the host's device leaves, the match ends for everyone. On the server the next player takes over.
+
+### The game server
+
+`server/` is a small Node program that runs the same game rules as the page. It keeps nothing: no accounts, no saved data. Rooms close 3 minutes after the last player left, or after 15 minutes without anybody touching anything, so the server can sleep.
+
+- On this computer: `npm run server`, and `npm run dev` in a second window. The page finds it by itself.
+- Online: `Dockerfile` and `railway.json` are ready for [Railway](https://railway.com). The address (`wss://...`) goes into `src/data/online.json`. Without an address the page only offers hosting on this device.
+- Page and server must have the same game numbers, so publish both after a change.
+- Settings: `PORT`, `MAX_ROOMS` (6), `PAGES` (web pages that may use it, with commas; all when empty) and `COMPRESS=0` to turn compression off.
 
 ## The maps
 
@@ -119,7 +137,7 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 | `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide, sea events, storm, supply ship and fort guns, `voices.json` the radio lines, `map-*.json` the maps, `breaks.json` what can be destroyed, `bots.json` the bots |
 | `src/core` | The game rules. No graphics, browser or network code |
 | `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, records the replay, and can fake internet lag |
-| `src/net` | Playing with friends: `room.ts` finds the other device, `host.ts` runs the match, `client.ts` is a guest's place in the room, `guest.ts` shows the match there, `wire.ts` has the messages |
+| `src/net` | Playing with friends: `room.ts` finds the other device, `server.ts` the game server, `host.ts` runs the match, `client.ts` is a guest's place in the room, `guest.ts` shows the match there, `wire.ts` has the messages |
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |
 | `src/render` | Three.js drawing. Reads the core and never changes it |
 | `src/ui`, `src/audio` | Menus, HUD, vibration, tuning panel, sound and music |

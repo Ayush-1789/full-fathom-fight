@@ -7,6 +7,8 @@
     "dev": "vite --open",
     "wifi": "vite --host --open",
     "build": "npm run typecheck && vite build",
+    "build:server": "rolldown server/index.ts --format esm --platform node --file dist-server/index.mjs",
+    "server": "npm run build:server && node dist-server/index.mjs",
     "preview": "vite preview --open",
     "typecheck": "tsc -p tsconfig.core.json && tsc -p tsconfig.json",
     "test": "vitest run --testTimeout=20000"
@@ -22,8 +24,10 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   }
 }

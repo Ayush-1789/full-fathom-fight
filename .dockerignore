@@ -1,0 +1,9 @@
+# Only what the server needs.
+*
+!Dockerfile
+!railway.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!server
+!src

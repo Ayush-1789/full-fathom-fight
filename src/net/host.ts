@@ -4,12 +4,16 @@ import { MAPS } from '../data';
 import type { Controller, LocalSession } from '../session/localSession';
 import type { Skirmish } from '../session/skirmish';
 import type { Line } from './room';
-import { cleanName, ListBook, openInput, shortEvents, snapFor, versionOf, type Member, type Rules, type ToGuest, type ToHost } from './wire';
+import { cleanName, cleanRules, ListBook, openInput, shortEvents, snapFor, versionOf, type Member, type Rules, type Sightings, type ToGuest, type ToHost } from './wire';
 
 const IDLE_AFTER = 15;
 /** Seconds without a sign of life until a bot takes over. */
 const GONE_AFTER = 8;
+/** The same in the lobby, where a page may be asleep while its player sends the link to friends. */
+const GONE_FROM_LOBBY = 90;
 const PLACES = 8;
+/** Seconds after the end of a match until the results only get two updates a second. */
+const RESULTS_AFTER = 5;
 
 /** Drives a boat with what another device sends. */
 export class RemoteController implements Controller {
@@ -61,11 +65,15 @@ export class RemoteController implements Controller {
 interface Guest { line: Line; member: Member | null; token: string; driver: RemoteController; heard: number }
 const isBoat = (v: unknown): v is BoatType => v === 'light' || v === 'balanced' || v === 'heavy';
 
-/** The device that runs the match. Everyone else sends inputs to it. */
+/** The device or server that runs the match. Everyone else sends inputs to it. */
 export class Host {
   playing = false;
-  /** The host is the first. */
-  readonly members: Member[];
+  /** In the order of their boats. */
+  readonly members: Member[] = [];
+  /** Who chooses the match and starts it: the player at this device, or on a server the first who came. */
+  lead = -1;
+  /** When somebody last did something, to notice a room that was forgotten. */
+  stirred: number;
   /** Someone came, left or changed something. */
   onChange: () => void = () => {};
   /** Someone joined or left while a match runs. */
@@ -74,12 +82,19 @@ export class Host {
   /** Boats of people who dropped out of this match, by their secret token. */
   private readonly left = new Map<string, Member>();
   private readonly version = versionOf();
+  private founder = '';
   private book = new ListBook();
+  private seen: Sightings = new Map();
+  private overFor = 0;
   private sent = 0;
   private sentTick = -1;
 
-  constructor(private readonly world: World, private readonly session: LocalSession, private readonly skirmish: Skirmish, name: string, boat: BoatType, public rules: Rules, private readonly now: () => number = () => performance.now() / 1000) {
-    this.members = [{ id: 0, name: cleanName(name), boat, team: 0 }];
+  /** `own` is the player at this device. A server has none. */
+  constructor(private readonly world: World, private readonly session: LocalSession, private readonly skirmish: Skirmish, private readonly own: { name: string; boat: BoatType } | null, public rules: Rules, private readonly now: () => number = () => performance.now() / 1000) {
+    this.stirred = now();
+    if (!own) return;
+    this.members.push({ id: 0, name: cleanName(own.name), boat: own.boat, team: 0 });
+    this.lead = 0;
   }
 
   add(line: Line): void {
@@ -94,9 +109,19 @@ export class Host {
       if (m.k === 'ping') line.fast({ k: 'pong', at: m.at } satisfies ToGuest);
       if (m.k === 'bye') { this.left.delete(guest.token); this.drop(guest); }
       if (!guest.member) return;
-      if (m.k === 'input') guest.driver.receive(m);
+      if (m.k === 'input') {
+        guest.driver.receive(m);
+        if (Array.isArray(m.i) && Array.isArray(m.i.at(-1)) && m.i.at(-1)!.some((v) => v !== 0)) this.stirred = this.now();
+        return;
+      }
+      if (m.k !== 'ping') this.stirred = this.now();
       if (m.k === 'boat' && isBoat(m.boat)) { guest.member.boat = m.boat; this.changed(); }
-      if (m.k === 'team') this.setTeam(guest.member.id, m.team);
+      const leads = guest.member.id === this.lead;
+      if (m.k === 'team') this.setTeam(leads && m.id !== undefined ? m.id : guest.member.id, m.team);
+      if (!leads) return;
+      if (m.k === 'rules' && !this.playing) this.setRules(cleanRules(m.rules, this.rules));
+      if (m.k === 'go' && m.to === 'match' && (!this.playing || this.world.over)) this.start();
+      if (m.k === 'go' && m.to === 'lobby' && this.playing) this.gather();
     };
   }
 
@@ -124,11 +149,15 @@ export class Host {
     this.left.delete(guest.token);
     this.members.push(guest.member);
     this.members.sort((a, b) => a.id - b.id);
+    this.founder ||= guest.token;
+    // Whoever opened the room gets it back after a break.
+    if (!this.own && (this.lead < 0 || guest.token === this.founder)) this.lead = id;
+    this.stirred = this.now();
     if (this.playing) {
       const seat = { type: guest.member.boat, team: guest.member.team, driver: guest.driver };
       this.skirmish.join(seat, back);
       guest.member.team = this.rules.mode === 'solo' ? guest.member.team : seat.team;
-      this.onNews(`${guest.member.name} ${back ? 'is back' : 'joined'}`);
+      this.report(`${guest.member.name} ${back ? 'is back' : 'joined'}`, guest);
     }
     this.changed();
     if (this.playing) this.begin(guest);
@@ -142,12 +171,18 @@ export class Host {
     const { member } = guest;
     if (!member) return;
     this.members.splice(this.members.indexOf(member), 1);
+    if (this.lead === member.id) this.lead = this.guests.find((g) => g.member)?.member!.id ?? -1;
     if (this.playing) {
       this.left.set(guest.token, member);
       this.skirmish.leave(member.id);
-      this.onNews(`${member.name} left`);
+      this.report(`${member.name} left`);
     }
     this.changed();
+  }
+
+  private report(text: string, about?: Guest): void {
+    this.onNews(text);
+    for (const g of this.guests) if (g.member && g !== about) g.line.send({ k: 'news', text } satisfies ToGuest);
   }
 
   setTeam(id: number, team: number): void {
@@ -163,7 +198,7 @@ export class Host {
   }
 
   changed(): void {
-    for (const g of this.guests) if (g.member) g.line.send({ k: 'lobby', you: g.member.id, members: this.members, rules: this.rules, playing: this.playing } satisfies ToGuest);
+    for (const g of this.guests) if (g.member) g.line.send({ k: 'lobby', you: g.member.id, lead: this.lead, members: this.members, rules: this.rules, playing: this.playing } satisfies ToGuest);
     this.onChange();
   }
 
@@ -177,9 +212,10 @@ export class Host {
     this.playing = true;
     this.left.clear();
     this.skirmish.mode = mode;
-    this.skirmish.type = this.members[0]!.boat;
+    const own = this.own && this.members[0]!;
+    if (own) this.skirmish.type = own.boat;
     this.skirmish.party = {
-      ownTeam: this.members[0]!.team, bots,
+      ownTeam: own && own.team, bots,
       seats: this.guests.flatMap((g) => {
         if (!g.member) return [];
         g.driver = new RemoteController(g.member.id);
@@ -189,6 +225,8 @@ export class Host {
     if (this.world.place !== MAPS[map] || this.world.weather !== weather) this.world.setPlace(MAPS[map], weather);
     this.skirmish.restart();
     this.book = new ListBook();
+    this.seen = new Map();
+    this.overFor = 0;
     this.changed();
     for (const g of this.guests) if (g.member) this.begin(g);
   }
@@ -206,8 +244,8 @@ export class Host {
     this.changed();
   }
 
-  close(): void {
-    this.tell({ k: 'bye' });
+  close(why?: 'idle' | 'restart'): void {
+    this.tell({ k: 'bye', ...(why && { why }) });
     this.playing = false;
     this.skirmish.party = null;
     // Closing at once would throw the goodbye away.
@@ -216,14 +254,23 @@ export class Host {
     setTimeout(() => { for (const g of guests) g.line.close(); }, 300);
   }
 
+  /** Lets go of devices that have not said anything for a while. */
+  sweep(): void {
+    const patience = this.playing ? GONE_AFTER : GONE_FROM_LOBBY;
+    for (const g of [...this.guests]) if (this.now() - g.heard > patience) this.drop(g);
+  }
+
   /** Runs the match and tells everyone about it. */
   advance(dt: number): ReturnType<LocalSession['advance']> {
-    for (const g of [...this.guests]) if (this.now() - g.heard > GONE_AFTER) this.drop(g);
+    this.sweep();
     const events = this.session.advance(dt), { tick } = this.world;
     if (!this.playing || tick === this.sentTick) return events;
     this.sentTick = tick;
+    this.overFor = this.world.over ? this.overFor + dt : 0;
+    // Nothing much happens behind the results.
+    if (this.overFor > RESULTS_AFTER && tick % 15 && !events.length) return events;
     this.sent++;
-    const lists = this.book.changes(this.world), short = events.length ? shortEvents(events) : null, snap = snapFor(this.world, this.sent);
+    const lists = this.book.changes(this.world), short = events.length ? shortEvents(events) : null, snap = snapFor(this.world, this.sent, this.seen);
     for (const g of this.guests) {
       if (!g.member) continue;
       if (lists) g.line.send({ k: 'lists', t: tick, l: lists } satisfies ToGuest);

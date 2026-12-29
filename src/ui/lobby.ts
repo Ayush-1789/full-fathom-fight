@@ -9,7 +9,7 @@ const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getEle
 const make = (tag: string, className: string, text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 const NAME = 'full-fathom-fight-name';
 
-export interface LobbyView { you: number; members: readonly Member[]; rules: Rules; code: string; link: string; playing: boolean }
+export interface LobbyView { you: number; lead: number; members: readonly Member[]; rules: Rules; code: string; link: string; playing: boolean }
 
 /** The room before a match: who is there, what will be played, and how others get in. */
 export class Lobby {
@@ -65,7 +65,7 @@ export class Lobby {
 
   show(view: LobbyView): void {
     this.view = view;
-    const { you, members, rules, code, link, playing } = view, host = you === 0, own = members.find((m) => m.id === you);
+    const { you, lead, members, rules, code, link, playing } = view, host = you === lead, own = members.find((m) => m.id === you);
     get('lobby').dataset.host = String(host);
     get('lobby-code').textContent = code;
     if (this.qrFor !== link) {
@@ -83,7 +83,7 @@ export class Lobby {
     get('lobby-people').replaceChildren(...members.map((m) => {
       const row = make('li', m.id === you ? 'me' : ''), name = make('span', 'who', m.name);
       name.style.setProperty('--c', rules.mode === 'solo' ? captainColor(m.id) : TEAMS[m.team]!.color);
-      row.append(name, make('span', 'dim', [m.id === 0 ? 'Host' : '', BOATS[m.boat].name].filter(Boolean).join(', ')));
+      row.append(name, make('span', 'dim', [m.id === lead ? 'Host' : '', BOATS[m.boat].name].filter(Boolean).join(', ')));
       if (rules.mode !== 'solo') {
         const b = make('button', 'side', TEAMS[m.team]!.name) as HTMLButtonElement;
         b.style.setProperty('--c', TEAMS[m.team]!.color);
