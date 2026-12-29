@@ -439,10 +439,10 @@ class Online {
   private watch(): void {
     this.client?.tick();
     const q = this.client?.quality, where = `Code ${this.code}`;
-    text('pause-net', q ? `${where}. Connection ${q.grade}${q.ping === null ? '' : `, delay ${Math.round(q.ping)} ms`}` : `${where}. Friends can still join.`);
-    const weak = !!q && q.grade !== 'good' && mode === 'playing' && el('trouble').hidden;
-    el('signal').hidden = !weak;
-    if (weak) { el('signal').dataset.grade = q.grade; text('signal', q.grade === 'poor' ? 'Poor connection' : 'Weak connection'); }
+    const ping = !q || q.ping === null ? '' : `${Math.round(q.ping)} ms`;
+    text('pause-net', q ? `${where}.${ping && ` Ping ${ping}`}` : `${where}. Friends can still join.`);
+    el('signal').hidden = !q || !ping || mode !== 'playing' || !el('trouble').hidden;
+    if (q) { el('signal').dataset.grade = q.grade; text('signal', ping); }
   }
 
   /** A sleeping phone would drop out. */

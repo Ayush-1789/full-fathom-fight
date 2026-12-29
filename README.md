@@ -74,7 +74,7 @@ There are two ways, and the first letter of the code tells the game which one it
 
 In both ways:
 
-- The own boat moves at once on every device and is corrected by the host or server. Everybody else is shown about 0.1 seconds late.
+- The own boat moves at once on every device and is corrected by the host or server. Everybody else is shown about 0.1 seconds late, but boats close by are worked out ahead to the present and are solid at once, so rams hit what they seem to hit.
 - When somebody drops out, a bot takes over the boat. The game keeps trying for 40 seconds to get back in, with the same boat and score.
 - Enemies of a diver without bubbles are not told where it is.
 - When the host's device leaves, the match ends for everyone. On the server the next player takes over.

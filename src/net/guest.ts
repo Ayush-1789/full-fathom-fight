@@ -1,5 +1,6 @@
 import { clamp, lerp } from '../core/math';
-import type { BoatInput, BoatState, GameEvent } from '../core/types';
+import { canBeHit } from '../core/combat';
+import { IDLE_INPUT, type BoatInput, type BoatState, type GameEvent } from '../core/types';
 import { STEP, World } from '../core/world';
 import { loadGameConfig, MAPS } from '../data';
 import { blend, type Controller, type Frame, type LocalSession } from '../session/localSession';
@@ -8,6 +9,15 @@ import { openSnap, packInput, type Lists, type Ship, type Snap, type ToGuest, ty
 const REPEAT = 4;
 const MAX_AHEAD = 45;
 const TAPE = 90;
+/** Boats this close, in metres, are shown in the present instead of the past, so a ram hits what it seems to hit. */
+const CLOSE = 24, FAR = 34;
+/** The most boats worked out ahead, to spare slow phones. */
+const MOST_RIVALS = 4;
+type Spot = Pick<BoatState, 'x' | 'y' | 'z' | 'heading'>;
+const SPOT = ['x', 'y', 'z', 'heading'] as const;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** Another boat near the own one, worked out for the same moment. */
+interface Rival { before: BoatState; now: BoatState; input: BoatInput; slip: Spot }
 /** What the own boat does is shown at once. The host's word for it comes too late to be fun. */
 const OWN_NEWS = new Set<GameEvent['type']>(['fire', 'launch', 'land', 'bump', 'driftStart', 'driftLevel', 'boost', 'diveStart', 'diveUnder', 'diveDenied', 'surfaced']);
 const foretold = (e: GameEvent) => OWN_NEWS.has(e.type) || (e.type === 'foamWarning' && e.reason !== 'shockwave');
@@ -15,7 +25,8 @@ const foretold = (e: GameEvent) => OWN_NEWS.has(e.type) || (e.type === 'foamWarn
 /**
  * Plays in a match that runs on another device. The own boat moves at once, on a private copy of
  * the sea, and is corrected when the host answers. Everyone else is shown a moment in the past,
- * so they glide between two known places.
+ * so they glide between two known places. Only boats close by are guessed ahead to the moment of
+ * the own boat, and are solid there, so ramming feels right on a slow network too.
  */
 export class GuestSession implements Pick<LocalSession, 'tape'> {
   readonly tape: { frame: Frame; events: GameEvent[] }[] = [];
@@ -39,7 +50,12 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
   private leftover = 0;
   private before: BoatState | null = null;
   private mine: BoatState | null = null;
-  private slip = { x: 0, y: 0, z: 0, heading: 0 };
+  private slip: Spot = { x: 0, y: 0, z: 0, heading: 0 };
+  private rivals = new Map<number, Rival>();
+  /** How far each other boat is shown from its place in the past, and how much of the guess is used. */
+  private readonly shifts = new Map<number, Spot & { part: number }>();
+  /** When the own boat last touched each other boat, by its own guess. */
+  private readonly touched = new Map<number, number>();
   private ownTime = 0;
   /** Floes the own boat has just gone through, before the host has said so. */
   private readonly rammed = new Map<number, number>();
@@ -141,8 +157,16 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
       for (const [at, time] of this.rammed) if (time < sea.time - 0.6) this.rammed.delete(at);
       this.setSeaPieces();
     }
+    const guessed = this.rivals;
     this.before = this.mine = truth;
+    this.rivals = this.findRivals(snap, old ?? truth);
     for (const w of this.waiting) this.predict(w.input);
+    for (const [id, now] of this.rivals) {
+      const was = guessed.get(id);
+      if (!was || Math.hypot(was.now.x - now.now.x, was.now.z - now.now.z) > 8) continue;
+      for (const key of ['x', 'y', 'z'] as const) now.slip[key] = was.slip[key] + was.now[key] - now.now[key];
+      now.slip.heading = was.slip.heading + wrap(was.now.heading - now.now.heading);
+    }
     const now = this.mine!;
     if (!old) { this.ownTime = sea.time; return; }
     const d = { x: old.x - now.x, y: old.y - now.y, z: old.z - now.z };
@@ -150,24 +174,58 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
     if (this.miss > 8) this.slip = { x: 0, y: 0, z: 0, heading: 0 };
     else {
       this.slip.x += d.x; this.slip.y += d.y; this.slip.z += d.z;
-      this.slip.heading += Math.atan2(Math.sin(old.heading - now.heading), Math.cos(old.heading - now.heading));
+      this.slip.heading += wrap(old.heading - now.heading);
     }
   }
 
-  /** One step of the own boat, alone on its private sea. */
+  /** The boats near the own one, with a guess of what their captains are doing. */
+  private findRivals(snap: Snap, own: BoatState): Map<number, Rival> {
+    const { boats: stats, handling } = this.sea.config;
+    const near = snap.boats.slice(1).filter((o) => canBeHit(o)).map((o) => ({ o, d: Math.hypot(o.x - own.x, o.z - own.z) }))
+      .filter(({ d }) => d < FAR + 6).sort((a, b) => a.d - b.d).slice(0, MOST_RIVALS);
+    return new Map(near.map(({ o }) => {
+      const fwd = o.vx * Math.sin(o.heading) + o.vz * Math.cos(o.heading), { turnRate, topSpeed } = stats[o.type];
+      const input: BoatInput = {
+        ...IDLE_INPUT, drift: o.drifting, throttle: fwd < -1 ? clamp(fwd / handling.reverseSpeed, -1, 0) : clamp(fwd / topSpeed + 0.1, 0, 1),
+        steer: clamp((-o.yawRate / turnRate) * (fwd < -0.5 ? -1 : 1), -1, 1),
+      };
+      // Protected, so that only the host takes health away.
+      const boat = { ...o, safeFor: 9 };
+      return [o.id, { before: boat, now: boat, input, slip: { x: 0, y: 0, z: 0, heading: 0 } }];
+    }));
+  }
+
+  /** One step of the own boat on its private sea, with only the boats close by. */
   private predict(input: BoatInput): GameEvent[] {
     const { sea } = this;
     this.before = this.mine;
     if (this.mine!.sunk) { sea.tick++; return []; }
     sea.over = this.world.over;
     sea.boats.splice(0, sea.boats.length, { ...this.mine! });
-    const events = sea.step(new Map([[this.me, input]]));
+    const inputs = new Map([[this.me, input]]);
+    for (const [id, o] of this.rivals) { sea.boats.push({ ...o.now }); inputs.set(id, o.input); }
+    const events = sea.step(inputs);
+    for (const b of sea.boats) {
+      const o = this.rivals.get(b.id);
+      if (o) { o.before = o.now; o.now = b; }
+    }
     sea.shots = []; sea.torpedoes = []; sea.mines = []; sea.harpoons = []; sea.tethers = []; sea.strikes = []; sea.fires = []; sea.swells = []; sea.crates = [];
     for (const e of events) if (e.type === 'break') this.rammed.set(sea.pieces.findIndex((p) => p.id === e.piece), sea.time);
     this.mine = sea.boats[0]!;
     // Being sunk is for the host to say.
     if (this.mine.sunk) this.mine = { ...this.mine, sunk: false, health: 1 };
-    return events.filter((e) => e.boat === this.me && foretold(e));
+    return events.filter((e) => (e.type === 'ram' ? this.other(e) >= 0 : e.boat === this.me && foretold(e)));
+  }
+
+  /** Whom the own boat touched, or -1 when this is about others. */
+  private other(e: GameEvent): number {
+    return e.type !== 'ram' ? -1 : e.boat === this.me ? e.other : e.other === this.me ? e.boat : -1;
+  }
+
+  /** A touch the own boat has already felt is not shown again when the host reports it. */
+  private knows(e: GameEvent, time: number): boolean {
+    const at = this.touched.get(this.other(e));
+    return at !== undefined && Math.abs(time - at) < 0.7;
   }
 
   /** Reads the player, moves the own boat, and returns what can be seen happening now. */
@@ -180,10 +238,22 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
       this.waiting.push({ n: ++this.asked, input });
       if (this.waiting.length > MAX_AHEAD) this.waiting.shift();
       this.send({ k: 'input', n: this.asked, i: this.waiting.slice(-REPEAT).map((w) => packInput(w.input)) });
-      this.felt.push(...this.predict(input));
+      for (const e of this.predict(input)) {
+        if (e.type === 'ram') this.touched.set(this.other(e), this.sea.time);
+        this.felt.push(e);
+      }
     }
-    const ease = Math.exp(-dt * 9), { world: w } = this;
-    for (const key of ['x', 'y', 'z', 'heading'] as const) this.slip[key] *= ease;
+    // Guesses about others are wrong more often, so they are put right more gently.
+    const ease = Math.exp(-dt * 9), calm = Math.exp(-dt * 3), { world: w } = this;
+    for (const key of SPOT) {
+      this.slip[key] *= ease;
+      for (const o of this.rivals.values()) o.slip[key] *= calm;
+      for (const [id, o] of this.shifts) if (!this.rivals.has(id)) o[key] *= ease;
+    }
+    for (const [id, o] of this.shifts) {
+      const r = this.rivals.get(id)?.now, d = r && this.mine ? Math.hypot(r.x - this.mine.x, r.z - this.mine.z) : Infinity;
+      o.part += (clamp((FAR - d) / (FAR - CLOSE), 0, 1) - o.part) * (1 - Math.exp(-dt * 8));
+    }
     this.ownTime += dt;
     const right = this.sea.time - STEP + this.leftover, off = right - this.ownTime;
     this.ownTime = Math.abs(off) > 0.5 ? right : this.ownTime + off * (1 - Math.exp(-dt * 5));
@@ -199,7 +269,7 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
       if (n.event?.boat !== this.me && n.time > seen) return true;
       if (n.lists) this.apply(n.lists);
       if (n.event?.type === 'matchEnd') w.over = true;
-      if (n.event && !(n.event.boat === this.me && foretold(n.event))) events.push(n.event);
+      if (n.event && !(n.event.boat === this.me && foretold(n.event)) && !this.knows(n.event, n.time)) events.push(n.event);
       return false;
     });
     return events;
@@ -219,6 +289,21 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
     w.refreshObstacles();
   }
 
+  /** Moves a boat that is close from the past towards the present. */
+  private bring(past: BoatState): BoatState {
+    const rival = this.rivals.get(past.id);
+    let shift = this.shifts.get(past.id);
+    if (!shift) this.shifts.set(past.id, (shift = { x: 0, y: 0, z: 0, heading: 0, part: 0 }));
+    if (past.sunk) { Object.assign(shift, { x: 0, y: 0, z: 0, heading: 0, part: 0 }); return past; }
+    if (rival) {
+      const near = blend(rival.before, rival.now, this.leftover / STEP);
+      if (Math.hypot(near.x - past.x, near.z - past.z) > 20) shift.part = 0;
+      for (const key of ['x', 'y', 'z'] as const) shift[key] = (near[key] + rival.slip[key] - past[key]) * shift.part;
+      shift.heading = wrap(near.heading + rival.slip.heading - past.heading) * shift.part;
+    }
+    return { ...past, x: past.x + shift.x, y: past.y + shift.y, z: past.z + shift.z, heading: past.heading + shift.heading };
+  }
+
   frame(now = performance.now() / 1000): Frame {
     const { world: w } = this;
     const seen = now + this.clock - this.delay, latest = this.snaps.at(-1)!;
@@ -227,8 +312,8 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
     const b = this.snaps[i]!, a = this.snaps[i - 1] ?? b;
     const t = b === a ? 1 : clamp((seen - a.tick * STEP) / ((b.tick - a.tick) * STEP), 0, 1);
     const own = { ...blend(this.before!, this.mine!, this.leftover / STEP) };
-    for (const key of ['x', 'y', 'z', 'heading'] as const) own[key] += this.slip[key];
-    const others = b.boats.slice(1).map((o) => blend(a.boats.find((p) => p.id === o.id), o, t));
+    for (const key of SPOT) own[key] += this.slip[key];
+    const others = b.boats.slice(1).map((o) => this.bring(blend(a.boats.find((p) => p.id === o.id), o, t)));
     const behind = (b.tick - a.tick) * STEP * (1 - t), ahead = clamp(now + this.clock - latest.tick * STEP, 0, 0.1);
     // The own things from the newest news, everybody else's from the same moment as their boats.
     const pick = <T extends { by: number }>(key: 'shots' | 'torpedoes' | 'harpoons' | 'strikes', move: (o: T, by: number) => T): T[] => [

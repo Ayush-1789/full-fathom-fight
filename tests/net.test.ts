@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_INPUT } from '../src/core/types';
+import { closest } from '../src/core/combat';
+import { clamp } from '../src/core/math';
+import { IDLE_INPUT, type BoatState } from '../src/core/types';
 import { STEP, World } from '../src/core/world';
 import { loadGameConfig } from '../src/data';
 import { RemoteController } from '../src/net/host';
@@ -22,6 +24,33 @@ describe('a match on several devices', () => {
     expect(g.jump).toBeLessThan(0.9);
     expect(g.client.match!.delay).toBeLessThan(0.2);
     expect(p.world.boats).toHaveLength(2);
+  });
+
+  it('on a slow network a boat in the way is solid at once, and the hit counts', async () => {
+    const p = new Party({ bots: false }, { late: 0.1, uneven: 0.06, loss: 0.03 }), g = p.guest('Ben', () => ({}));
+    await p.run(0.5);
+    p.host.start();
+    await p.run(1);
+    const { spawn } = p.world.config.map, me = p.world.boats.find((b) => b.id === g.client.you)!, other = p.world.boats.find((b) => b.id === 0)!;
+    // The other boat crosses at full speed, and the guest steers at where it is seen.
+    p.session.controllers[0]!.read = () => ({ ...IDLE_INPUT, throttle: 1 });
+    Object.assign(me, { ...spawn, vx: 0, vz: 0, safeFor: 0 });
+    Object.assign(other, { x: spawn.x + Math.sin(spawn.heading) * 40 + Math.cos(spawn.heading) * 25, z: spawn.z + Math.cos(spawn.heading) * 40 - Math.sin(spawn.heading) * 25, heading: spawn.heading - Math.PI / 2, vx: 0, vz: 0, safeFor: 0 });
+    await p.run(0.4);
+    let nearest = Infinity;
+    g.drive = () => {
+      const [m, o] = g.frame!.boats as [BoatState, BoatState], off = Math.atan2(o.x - m.x, o.z - m.z) - m.heading;
+      nearest = Math.min(nearest, closest(m, o, p.world.config.handling.hullOffset).d);
+      return { throttle: 1, steer: clamp(-2.5 * Math.atan2(Math.sin(off), Math.cos(off)), -1, 1) };
+    };
+    g.seen.length = 0;
+    await p.run(9);
+    const { hullRadius } = p.world.config.handling;
+    expect(nearest).toBeLessThan(hullRadius * 2 + 0.2);
+    expect(nearest).toBeGreaterThan(hullRadius);
+    expect(g.seen.some((e) => e.type === 'ram')).toBe(true);
+    expect(other.health).toBeLessThan(p.world.config.boats[other.type].health);
+    expect(g.jump).toBeLessThan(0.9);
   });
 
   it('a short tap on dive is not lost, and is shown only once', async () => {

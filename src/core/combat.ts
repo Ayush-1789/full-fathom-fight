@@ -247,7 +247,7 @@ export function surfaceStrike(w: World, b: BoatState, events: GameEvent[]): void
 }
 
 /** The closest pair of points on the centre lines of two hulls. */
-function closest(a: BoatState, b: BoatState, reach: number): { nx: number; nz: number; d: number } {
+export function closest(a: BoatState, b: BoatState, reach: number): { nx: number; nz: number; d: number } {
   let best = { nx: 0, nz: 0, d: Infinity };
   const test = (p: BoatState, q: BoatState, sign: number) => {
     const sin = Math.sin(q.heading), cos = Math.cos(q.heading);

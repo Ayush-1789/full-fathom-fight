@@ -242,7 +242,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 .guest #over-wait, .online #pause-net { display: block; }
 #pause-net { margin: -6px 0 6px; color: #c9d3db; }
 .guest :is(#rematch, #over-boat, #restart), .online #pause-learn { display: none; }
-#signal { position: absolute; left: 50%; bottom: 10px; translate: -50% 0; font: 600 16px var(--head); color: #ffc46b; }
+#signal { position: absolute; right: 40px; top: 30px; font: 600 16px var(--head); font-variant-numeric: tabular-nums; color: #c9d3db; }
+#signal[data-grade='fair'] { color: #ffc46b; }
 #signal[data-grade='poor'] { color: #ff8d80; }
 #trouble { position: absolute; left: 50%; top: 30%; translate: -50% 0; padding: 8px 22px 10px; background: rgb(9 14 19 / 0.8); font: italic 700 28px var(--head); white-space: nowrap; }
 #trouble[hidden], #signal[hidden] { display: none; }
@@ -319,6 +320,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 .mirror #touch-drift { left: calc(var(--sl) + 192px * var(--ts)); }
 .mirror.touch #dive { left: calc(var(--sl) + 180px * var(--ts)); }
 .mirror.touch #item { left: calc(var(--sl) + 74px * var(--ts)); }
+.touch #signal { right: calc(var(--sr, 0px) + 70px); top: 22px; }
 #touch-pause { position: absolute; right: calc(var(--sr, 0px) + 12px); top: 10px; width: 46px; height: 46px; padding: 0; background: rgb(9 14 19 / 0.42); }
 .touch #speed-box { left: calc(var(--sl) + 16px); bottom: auto; top: 12px; width: 150px; }
 .touch #hull { margin: 0; }
