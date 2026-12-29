@@ -43,6 +43,9 @@ export class Client {
   private seen = { received: 0, lost: 0, at: 0 };
 
   /** `dial` opens a connection to the room. */
+  /** Paint, flag and wake, for the others to see. */
+  look = '';
+
   constructor(private readonly dial: () => Promise<Line>, private readonly name: string, private boat: BoatType, private readonly token: string, private readonly now: () => number = () => performance.now() / 1000, private readonly other: 'host' | 'server' = 'host') {}
 
   /** Resolves when the lobby is there, and fails with a reason to show. */
@@ -63,7 +66,7 @@ export class Client {
     this.heard = this.now();
     line.onMessage = (raw) => { if (this.line === line) this.receive(raw as ToGuest | null); };
     line.onClose = () => { if (this.line === line) this.drop(); };
-    this.say({ k: 'hello', name: this.name, boat: this.boat, token: this.token, version: versionOf() });
+    this.say({ k: 'hello', name: this.name, boat: this.boat, look: this.look, token: this.token, version: versionOf() });
   }
 
   private say(m: ToHost): void {

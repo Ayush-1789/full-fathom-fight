@@ -1,7 +1,9 @@
 import type { BoatState, BoatType, GameConfig, MatchMode, Weather } from '../core/types';
 import type { World } from '../core/world';
 import { TEAMS, type MapId } from '../data';
-import { colorOf, nameOf } from './names';
+import type { MatchNews } from '../session/career';
+import type { Tally } from '../session/tally';
+import { CAUSES, colorOf, nameOf } from './names';
 
 const get = (id: string) => document.getElementById(id)!;
 const STORE = 'full-fathom-fight-match';
@@ -123,4 +125,30 @@ export function showResults(world: World, me: number): 'won' | 'lost' | 'draw' {
   });
   get('over-rows').replaceChildren(...rows);
   return ahead < 0 ? 'draw' : won ? 'won' : 'lost';
+}
+
+/** What the player did, who did something special, and what it brought. */
+export function showReport(world: World, me: number, tally: Tally, news: MatchNews | null, rival: string, rank: { name: string; next: { name: string; missing: number } | null }): void {
+  const own = tally.of(me), favourite = tally.favourite(me), upper = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+  const facts: [string, string][] = [
+    ['Damage dealt', String(own.damage)],
+    ['Accuracy', own.shots ? `${Math.round(tally.accuracy(me) * 100)}%` : 'No shots'],
+    ['Favourite weapon', favourite ? upper(CAUSES[favourite]) : 'None'],
+    ['Longest run', String(own.streak)],
+  ];
+  get('over-facts').replaceChildren(...facts.flatMap(([k, v]) => [make('dt', '', k), make('dd', '', v)]));
+  get('over-awards').replaceChildren(...tally.awards(world.boats.map((b) => b.id)).map((a) => {
+    const li = make('li', a.boat === me ? 'mine' : ''), who = make('span', 'who', a.boat === me ? 'You' : nameOf(a.boat));
+    who.style.setProperty('--c', colorOf(world, a.boat));
+    li.append(make('b', '', a.name), who, make('span', 'dim', a.value));
+    return li;
+  }));
+  const lines: [string, string][] = [];
+  if (news?.rankUp) lines.push(['gain', `You are now ${news.rankUp}`]);
+  if (news?.unlocked.length) lines.push(['gain', `New for your boat: ${news.unlocked.map((o) => o.name).join(', ')}`]);
+  for (const c of news?.done ?? []) lines.push(['gain', `Challenge done: ${c.text}`]);
+  if (news?.best) lines.push(['', `Your best match on this map with the ${BOATS[world.boats.find((b) => b.id === me)!.type].name}`]);
+  if (rival) lines.push(['', rival]);
+  if (!news?.rankUp && rank.next) lines.push(['', `${rank.name}, ${rank.next.missing} ${rank.next.missing === 1 ? 'point' : 'points'} to ${rank.next.name}`]);
+  get('over-news').replaceChildren(...lines.map(([c, t]) => make('li', c, t)));
 }

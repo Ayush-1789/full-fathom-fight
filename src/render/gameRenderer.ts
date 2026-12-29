@@ -5,7 +5,8 @@ import type { BoatState, GameEvent } from '../core/types';
 import type { World } from '../core/world';
 import { BoatView } from './boatView';
 import { CameraRig, type View } from './cameraRig';
-import { captainColor, colorOf } from '../ui/names';
+import { lookItem, readLook } from '../data/looks';
+import { captainColor, colorOf, lookOf } from '../ui/names';
 import type { Frame } from '../session/localSession';
 import { Arsenal } from './arsenal';
 import { AutoQuality } from './autoQuality';
@@ -17,6 +18,7 @@ import { focus } from './materials';
 import { loadSky, makeHills, skyTime } from './sky';
 import { SupplyShip } from './supplyShip';
 import { OilFilm } from './oilFilm';
+import { WakeTint } from './wakeTint';
 import { FIELD_HALF, Water } from './water';
 import { Weather } from './weather';
 
@@ -54,6 +56,7 @@ export class GameRenderer {
   private readonly scene = new THREE.Scene();
   private readonly foam: FoamField;
   private readonly film = new OilFilm(FIELD_HALF);
+  private readonly tint: WakeTint;
   private readonly levels: typeof QUALITY | typeof PHONE_QUALITY;
   private readonly water: Water;
   /** One for each map that has been shown. */
@@ -75,6 +78,7 @@ export class GameRenderer {
     this.levels = phone ? PHONE_QUALITY : QUALITY;
     this.auto = new AutoQuality(this.levels.length - 1);
     this.foam = new FoamField(FIELD_HALF, phone ? 1024 : 2048);
+    this.tint = new WakeTint(FIELD_HALF, phone ? 512 : 1024);
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
@@ -85,7 +89,14 @@ export class GameRenderer {
     this.water = new Water(world.config.map, world.config.sea, world.config.match, world.phases);
     this.arsenal = new Arsenal(world);
     this.supply = new SupplyShip(world);
-    this.effects = new Effects(world, this.foam, this.water);
+    this.effects = new Effects(world, this.foam, this.water, this.tint);
+    const dyes = new Map<string, THREE.Color | null>();
+    this.effects.dye = (id) => {
+      const look = lookOf(id);
+      if (!look) return null;
+      if (!dyes.has(look)) { const { color } = lookItem('wake', readLook(look).wake); dyes.set(look, color ? new THREE.Color(color) : null); }
+      return dyes.get(look)!;
+    };
     this.scene.add(this.weather.group, makeHills(), this.water.mesh, this.arsenal.group, this.supply.group, this.effects.particles.mesh, this.effects.light);
 
     this.finish = new Finish(this.renderer, this.scene, this.rig.camera);
@@ -159,13 +170,14 @@ export class GameRenderer {
     let v = this.boats.get(id);
     // The player's own boat keeps its colours in a team.
     const color = id === this.me ? captainColor(id) : colorOf(this.world, id);
-    if (v && (v.type !== type || v.color !== color)) {
+    const look = lookOf(id);
+    if (v && (v.type !== type || v.color !== color || v.look !== look)) {
       this.scene.remove(v.group);
       v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
       v = undefined;
     }
     if (!v) {
-      v = new BoatView(this.world, color, id === this.me, type);
+      v = new BoatView(this.world, color, id === this.me, type, look);
       this.boats.set(id, v);
       this.scene.add(v.group);
     }
@@ -261,6 +273,8 @@ export class GameRenderer {
     if (time > this.shadowsAt) { this.shadowsAt = Infinity; this.shadowsDue = 1; }
     if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }
     this.foam.update(this.renderer, dt);
+    this.tint.update(this.renderer, dt);
+    this.water.tint(this.tint);
 
     const shadows = frame.boats.filter((o) => !o.sunk && o.submerge < 0.95)
       .sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z)).slice(0, 4)

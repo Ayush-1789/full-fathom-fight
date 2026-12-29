@@ -167,7 +167,7 @@ describe('a match on several devices', () => {
     let bytes = 0, most = 0;
     p.host.add({ send: (m) => { bytes += JSON.stringify(m).length; }, fast: (m) => { const n = JSON.stringify(m as ToGuest).length; bytes += n; most = Math.max(most, n); }, alive: () => true, route: async () => '', close: () => {}, onMessage: () => {}, onClose: () => {} });
     const [g] = (p.host as unknown as { guests: { line: Line }[] }).guests;
-    g!.line.onMessage({ k: 'hello', name: 'x', boat: 'light', token: 't', version: (p.host as unknown as { version: string }).version });
+    g!.line.onMessage({ k: 'hello', name: 'x', boat: 'light', look: '', token: 't', version: (p.host as unknown as { version: string }).version });
     p.host.start();
     for (let i = 0; i < 60 * 6; i++) p.host.advance(1 / 60);
     expect(bytes / 6).toBeLessThan(90_000);

@@ -19,6 +19,8 @@ export class Skirmish {
   type: BoatType = 'balanced';
   mode: MatchMode = 'solo';
   party: Party | null = null;
+  /** The captain with a score to settle with the player. Only when playing alone. */
+  rival = -1;
   private demo = false;
   private readonly teams = new Map<number, number>();
   private bots: BotController[] = [];
@@ -37,6 +39,8 @@ export class Skirmish {
   private get unmanned(): boolean {
     return !this.demo && this.party?.ownTeam === null;
   }
+
+  private get angry(): boolean { return !this.demo && !this.party && this.rival > 0; }
 
   private get ids(): number[] {
     return Array.from({ length: this.settings.maxBoats }, (_, i) => i).filter((id) => this.unmanned || id !== this.player.boatId);
@@ -68,6 +72,7 @@ export class Skirmish {
     const join = (id: number, team: number) => { this.teams.set(id, team); count[team]!++; };
     if (!this.unmanned) join(me, this.demo ? 0 : this.party?.ownTeam ?? 0);
     for (const s of this.others) join(s.driver.boatId, s.team);
+    if (this.angry && ids.includes(this.rival)) join(this.rival, 1);
     for (const id of ids) if (!this.teams.has(id)) join(id, count[0]! < half ? 0 : 1);
   }
 
@@ -101,6 +106,7 @@ export class Skirmish {
   private makeBot(id: number): BotController {
     const captain = ROSTER[id]!;
     const bot = new BotController(id, this.world, this.settings, captain.style!, this.world.seed + this.world.round, captain.habits);
+    if (this.angry && id === this.rival) bot.grudge = this.player.boatId;
     bot.crowd = (target) => this.bots.filter((o) => o !== bot && o.target === target && this.teamOf(o.boatId) === this.teamOf(id)).length;
     return bot;
   }

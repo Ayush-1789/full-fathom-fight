@@ -6,7 +6,7 @@ import type { BoatState, Cause, GameEvent, ItemType } from '../core/types';
 import type { World } from '../core/world';
 import { STREAK } from '../core/combat';
 import { ROSTER, TEAMS } from '../data';
-import { colorOf, isCaptain, nameOf } from './names';
+import { CAUSES, colorOf, isCaptain, nameOf } from './names';
 import { ITEM_ICONS } from '../render/arsenal';
 import type { GameRenderer } from '../render/gameRenderer';
 import type { Frame } from '../session/localSession';
@@ -15,7 +15,6 @@ import type { Frame } from '../session/localSession';
 const KNOTS = 1.944;
 const RING = 2 * Math.PI * 42;
 const ITEM_NAMES: Record<ItemType, string> = { torpedo: 'Torpedo', mines: 'Mines', harpoon: 'Harpoon', shield: 'Shield', shockwave: 'Shockwave', mortar: 'Mortar', salvo: 'Torpedo salvo', barrage: 'Rocket barrage', rapid: 'Autocannon' };
-const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage', ice: 'ramming ice', icefall: 'falling ice' };
 const get = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const make = (className: string, parent: HTMLElement) => {
   const e = document.createElement('div');

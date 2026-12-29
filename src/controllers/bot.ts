@@ -54,6 +54,9 @@ export class BotController implements Controller {
     this.wobblePhase = this.random() * 100;
   }
 
+  /** A boat this one has a score to settle with. It is chosen more often, and nothing else changes. */
+  grudge = -1;
+
   /** The enemy this bot is after, so others can spread out. */
   get target(): number {
     return this.plan.kind === 'attack' ? this.plan.id : -1;
@@ -131,7 +134,7 @@ export class BotController implements Controller {
     const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => pull(a) - pull(b))[0] ?? null;
     const front = style.leader ? world.standings().find((b) => b.team !== me.team) : undefined;
     const score = (s: Sighting) =>
-      range(s) * (0.6 + 0.4 * (s.health / 100)) - (style.weak ?? 0) * (100 - s.health) * 0.7 - (front && front.sinks > 0 && s.id === front.id ? 90 * style.leader! : 0) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
+      range(s) * (0.6 + 0.4 * (s.health / 100)) - (style.weak ?? 0) * (100 - s.health) * 0.7 - (front && front.sinks > 0 && s.id === front.id ? 90 * style.leader! : 0) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) - (s.id === this.grudge ? 45 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
     const prey = enemies.sort((a, b) => score(a) - score(b))[0];
     if (dodge !== null) this.plan = { kind: 'dodge', heading: dodge };
     else if (this.planFor <= 0 || this.plan.kind === 'dodge' || (this.plan.kind === 'crate' && me.item) || (this.plan.kind === 'attack' && !this.seen.has(this.plan.id))) {

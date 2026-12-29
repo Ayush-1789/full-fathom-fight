@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { BoatType } from '../core/types';
+import { readLook } from '../data/looks';
+import { paintHull } from './livery';
 import { glow, texture } from './materials';
 import { Builder, frustum, loft } from './shapes';
 
@@ -164,7 +166,7 @@ function fortress(b: Parts): void {
 }
 
 /** A fast attack boat, about 7.8 m long, facing +z. Modelled in code, with a different top for each type. */
-export function makeGunboat(accent: string, own: boolean, type: BoatType): Gunboat {
+export function makeGunboat(accent: string, own: boolean, type: BoatType, look = ''): Gunboat {
   const b: Parts = new Builder<Paint>(2.4);
 
   const { hull, deck } = loft([
@@ -223,6 +225,7 @@ export function makeGunboat(accent: string, own: boolean, type: BoatType): Gunbo
     accent: new THREE.MeshStandardMaterial({ color: accent, metalness: 0.1, roughness: 0.45, emissive: accent, emissiveIntensity: 0.3 }),
     deck2: new THREE.MeshStandardMaterial({ color: accent, roughness: 0.7 }),
   };
+  paintHull(skin.hull, readLook(look), own ? null : accent);
   const model = b.build({ ...common, ...skin, jet: jets });
   model.scale.set(...SIZE[type]);
   return { model, jets, paint: ['hull', 'accent', 'deck2'].map((k) => skin[k as 'hull' | 'accent' | 'deck2']) };

@@ -7,7 +7,7 @@ import { loadGameConfig, MAPS, type MapId } from '../data';
 
 /** Everything two devices say to each other. */
 
-export interface Member { id: number; name: string; boat: BoatType; team: number }
+export interface Member { id: number; name: string; boat: BoatType; team: number; /** Paint, flag and wake, as in data/looks.ts. */ look: string }
 export interface Rules { map: MapId; weather: Weather; mode: MatchMode; bots: boolean }
 export type Clock = World['clock'];
 
@@ -32,7 +32,7 @@ export type ToGuest =
   | { k: 'bye'; why?: 'idle' | 'restart' };
 /** Inputs `n - i.length + 1` to `n`. The last few are repeated, so one lost message does no harm. */
 export type ToHost =
-  | { k: 'hello'; name: string; boat: BoatType; token: string; version: string }
+  | { k: 'hello'; name: string; boat: BoatType; look: string; token: string; version: string }
   | { k: 'boat'; boat: BoatType }
   | { k: 'team'; team: number; id?: number }
   | { k: 'rules'; rules: Rules }
@@ -43,7 +43,7 @@ export type ToHost =
 
 /** Changes with every change to the numbers or messages, so an old page is told to reload. */
 export function versionOf(): string {
-  const text = `4${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
+  const text = `5${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
   let h = 7;
   for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
   return String(h >>> 0);

@@ -19,17 +19,21 @@ import { cleanCode, isServerCode } from './net/codes';
 import type { Host } from './net/host';
 import { dialServer, hasServer } from './net/server';
 import type { Rules } from './net/wire';
+import { Career } from './session/career';
 import { LocalSession } from './session/localSession';
 import { Replay } from './session/replay';
 import { Skirmish } from './session/skirmish';
+import { Tally } from './session/tally';
 import { Tutorial } from './session/tutorial';
+import { packLook, type Challenge } from './data/looks';
+import { CareerScreen, times } from './ui/careerScreen';
 import { Coach } from './ui/coach';
 import { ControlsScreen } from './ui/controlsScreen';
 import { Haptics } from './ui/haptics';
 import { Hud } from './ui/hud';
 import { Lobby } from './ui/lobby';
-import { captainColor, setPeople } from './ui/names';
-import { goalFor, Setup, showResults } from './ui/setup';
+import { captainColor, isCaptain, setOwnLook, setPeople } from './ui/names';
+import { goalFor, Setup, showReport, showResults } from './ui/setup';
 import { TuningPanel } from './ui/tuningPanel';
 
 /** In index.html, so it also works when this file cannot run. */
@@ -44,6 +48,14 @@ const el = (id: string) => document.getElementById(id)!;
 function localStorageOrNull(): Storage | null {
   try { return localStorage; } catch { return null; }
 }
+
+/** The day on this device, as 2026-12-29. */
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+const career = new Career(localStorageOrNull(), today);
+setOwnLook(packLook(career.look));
+const tally = new Tally();
+/** How often the rival and the player sank each other in this match. */
+const duel = { by: 0, on: 0, name: '' };
 
 const config = loadGameConfig();
 const world = new World(config, Math.floor(Math.random() * 1e9));
@@ -103,7 +115,9 @@ function choosePlace(lesson = false): boolean {
   return true;
 }
 
-type Mode = 'loading' | 'title' | 'setup' | 'friends' | 'lobby' | 'playing' | 'paused' | 'over';
+const careerScreen = new CareerScreen(career, () => setOwnLook(packLook(career.look)));
+
+type Mode = 'loading' | 'title' | 'setup' | 'career' | 'friends' | 'lobby' | 'playing' | 'paused' | 'over';
 let mode: Mode = 'loading';
 
 function setMode(next: Mode): void {
@@ -148,6 +162,7 @@ async function goFullScreen(): Promise<void> {
 function begin(kind: 'fight' | 'tutorial'): void {
   tutorial = kind === 'tutorial' ? new Tutorial(world, session, player) : null;
   choosePlace(!!tutorial);
+  skirmish.rival = ROSTER.findIndex((c) => c.name === career.rival?.name);
   if (tutorial) tutorial.start(); else skirmish.restart();
   enter();
 }
@@ -158,10 +173,12 @@ function enter(goal = !tutorial): void {
   renderer.reset();
   hud.reset();
   radio.reset();
+  if (!tutorial) { tally.reset(); career.begin(); }
+  Object.assign(duel, { by: 0, on: 0, name: tutorial || online.on ? '' : career.rival?.name ?? '' });
   // Before anybody speaks.
   void sound.start();
   if (goal) {
-    hud.say(goalFor(world.mode, world.boats.find((b) => b.id === me)?.team ?? online.team), 3);
+    hud.say(goalFor(world.mode, world.boats.find((b) => b.id === me)?.team ?? online.team) + (duel.name ? `. ${duel.name} is your rival` : ''), duel.name ? 4 : 3);
     radio.call('crew.start', 3);
   }
   void goFullScreen();
@@ -181,6 +198,8 @@ function toMenu(to: 'title' | 'setup' | 'friends' | 'lobby' = 'title'): void {
 
 const press = (id: string, act: () => void) => el(id).addEventListener('click', act);
 press('play', () => setMode('setup'));
+press('career-open', () => { careerScreen.show(); setMode('career'); });
+press('career-back', () => setMode('title'));
 press('start', () => begin('fight'));
 press('setup-back', () => setMode('title'));
 press('rematch', () => { if (online.on) online.start(); else begin('fight'); });
@@ -281,7 +300,7 @@ class Online {
     try {
       const [{ hostRoom }, { Host }] = await Promise.all([import('./net/room'), import('./net/host')]);
       const { map, weather, mode: kind, boat } = setup.choice;
-      const host = new Host(world, session, skirmish, { name: this.lobby.name, boat }, { map, weather, mode: kind, bots: true });
+      const host = new Host(world, session, skirmish, { name: this.lobby.name, boat, look: packLook(career.look) }, { map, weather, mode: kind, bots: true });
       const room = await hostRoom((line) => host.add(line));
       if (mine !== this.attempt) { room.close(); return; }
       this.host = host;
@@ -325,6 +344,7 @@ class Online {
         return got.line;
       };
       const client = new Client(dial, this.lobby.name, setup.choice.boat, this.token(), undefined, server ? 'server' : 'host');
+      client.look = packLook(career.look);
       client.onLobby = () => {
         if (client !== this.client) return;
         this.changed();
@@ -502,6 +522,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (mode === 'friends' || mode === 'lobby') { if (mode === 'friends' && e.code === 'Escape') setMode('title'); return; }
   const action = bindings.actionOf(e.code);
+  if (mode === 'career') { if (e.code === 'Escape') setMode('title'); return; }
   if (mode === 'title' || mode === 'setup' || mode === 'over') {
     if (mode === 'setup' && e.code === 'Escape') setMode('title');
     // A button chosen with Tab gets the key instead.
@@ -584,6 +605,8 @@ function runReplay(boat: { sunk: boolean; respawnIn: number }): void {
 }
 let skipHeld = false;
 
+function praise(done: readonly Challenge[]): void { for (const c of done) hud.note(`Challenge done: ${c.text}`); }
+
 let last = performance.now();
 let wasCooling = false;
 function frame(now: number): void {
@@ -616,11 +639,26 @@ function frame(now: number): void {
     hud.onEvent(e, view);
     if (mode === 'playing' && !tutorial) radio.onEvent(e, view);
     panel?.onEvent(e);
+    if (tutorial || mode === 'over') continue;
+    tally.onEvent(e);
+    praise(career.onEvent(e, me, (id) => (isCaptain(id) ? ROSTER[id]!.name : null)));
+    if (e.type === 'sink' && duel.name) {
+      if (e.boat === me && ROSTER[e.by]?.name === duel.name) duel.by++;
+      if (e.by === me && ROSTER[e.boat]?.name === duel.name) duel.on++;
+    }
+  }
+  if (!menu && !tutorial && mode !== 'over') {
+    tally.update(view.boats, dt);
+    if (!boat.sunk && boat.divePhase === 'under') praise(career.dived(dt));
   }
   if (mode === 'playing' && tutorial?.update(events, dt)) sound.stepDone();
   coach.update(menu ? null : tutorial);
   if ((mode === 'playing' || (mode === 'paused' && online.on)) && world.over) {
     const end = showResults(world, me);
+    const news = career.finish({ won: end === 'won', map: world.place.id, weather: world.weather, mode: world.mode, boat: boat.type, sinks: boat.sinks });
+    const old = duel.name && duel.by + duel.on > 0 ? `Your rival ${duel.name} sank you ${duel.by ? times(duel.by) : 'never'}, you sank them ${duel.on ? times(duel.on) : 'never'}` : '';
+    const { rival } = career;
+    showReport(world, me, tally, news, rival && rival.name !== duel.name && !online.on ? `${rival.name} has sunk you ${times(rival.by)} and is now your rival` : old, { name: career.rankName, next: career.next });
     sound.matchOver(end);
     radio.reset();
     if (end !== 'draw') radio.call(end === 'won' ? 'crew.win' : 'crew.lose', 5);
@@ -648,4 +686,4 @@ void renderer.load().finally(() => {
 });
 
 // Lets tests and the browser console look at the running game.
-if (import.meta.env.DEV) Object.assign(window, { game: { replay, world, session, skirmish, renderer, config, bindings, touch, player, online, get tutorial() { return tutorial; } } });
+if (import.meta.env.DEV) Object.assign(window, { game: { replay, world, session, skirmish, renderer, config, bindings, touch, player, online, career, setOwnLook, get tutorial() { return tutorial; } } });

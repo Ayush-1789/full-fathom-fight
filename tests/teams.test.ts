@@ -170,16 +170,14 @@ describe('captains', () => {
     return { w, events };
   }
 
-  it('finish whole matches in every mode, never sink a friend, and take zones', () => {
-    for (const mode of ['teams', 'zones'] as const) {
-      const { w, events } = brawl(mode, 5);
-      expect(w.over).toBe(true);
-      const team = (id: number) => w.boats.find((b) => b.id === id)!.team;
-      const sinks = events.filter((e) => e.type === 'sink');
-      expect(sinks.length).toBeGreaterThan(8);
-      for (const e of sinks) if (e.by >= 0) expect(team(e.by)).not.toBe(team(e.boat));
-      if (mode === 'zones') expect(events.filter((e) => e.type === 'zoneTaken').length).toBeGreaterThan(3);
-      expect(w.teamScore[0] + w.teamScore[1]).toBeGreaterThan(8);
-    }
+  it.each(['teams', 'zones'] as const)('finish a whole match of %s, never sink a friend, and take zones', (mode) => {
+    const { w, events } = brawl(mode, 5);
+    expect(w.over).toBe(true);
+    const team = (id: number) => w.boats.find((b) => b.id === id)!.team;
+    const sinks = events.filter((e) => e.type === 'sink');
+    expect(sinks.length).toBeGreaterThan(8);
+    for (const e of sinks) if (e.by >= 0) expect(team(e.by)).not.toBe(team(e.boat));
+    if (mode === 'zones') expect(events.filter((e) => e.type === 'zoneTaken').length).toBeGreaterThan(3);
+    expect(w.teamScore[0] + w.teamScore[1]).toBeGreaterThan(8);
   }, 20000);
 });

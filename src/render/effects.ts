@@ -7,6 +7,7 @@ import type { Frame } from '../session/localSession';
 import type { FoamField } from './foamField';
 import { Look, Particles, type ParticleOptions } from './particles';
 import { strikeAt } from './arsenal';
+import type { WakeTint } from './wakeTint';
 import type { Water } from './water';
 
 const HOT = [9, 3.2, 0.7] as const;
@@ -34,10 +35,12 @@ export class Effects {
   private readonly rings: Ring[] = [];
   private readonly ripples: Ripple[] = [];
   private readonly trails = new Map<number, Trail>();
+  /** The wake colour of a boat, for those who have one. */
+  dye: (id: number) => THREE.Color | null = () => null;
   /** Later parts of a big explosion. */
   private readonly later: { left: number; act: () => void }[] = [];
 
-  constructor(private readonly world: World, private readonly foam: FoamField, private readonly water: Water) {}
+  constructor(private readonly world: World, private readonly foam: FoamField, private readonly water: Water, private readonly tint: WakeTint) {}
 
   /** Forgets where boats were, so a new fight draws no wake across the bay. */
   reset(): void {
@@ -435,6 +438,8 @@ export class Effects {
     const speed = Math.min(1.3, Math.abs(fwd) / 24.5);
     // Far boats get a coarser wake.
     const spacing = detail > 0.6 ? 0.6 : 1.2, thick = spacing / 0.6;
+    const dye = this.dye(b.id);
+    if (dye && moved > 0.01) this.tint.stamp(b.x - sin * 3.4, b.z - cos * 3.4, 3.1, Math.min(0.9, 9 * dt), dye);
     let d = spacing - last.carry;
     for (; d <= moved; d += spacing) {
       // Step back along the path so fast frames leave no gaps.

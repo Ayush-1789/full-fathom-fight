@@ -4,6 +4,7 @@ import { waterDepth } from '../core/terrain';
 import type { MapConfig, MatchConfig, SeaConfig, SeaState } from '../core/types';
 import { tide } from './materials';
 import type { OilFilm } from './oilFilm';
+import type { WakeTint } from './wakeTint';
 import { SKY_GLSL, skyUniforms } from './sky';
 
 /** Half the width of the area covered by the depth and foam textures. */
@@ -198,6 +199,7 @@ export class Water {
         uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
         // Searchlight: place, angle, strength, then half its width and its reach.
         uBeam: { value: new THREE.Vector4() }, uBeamB: { value: new THREE.Vector2(0.17, 135) },
+        uDye: { value: null }, uDyed: { value: 0 },
         uOil: { value: null }, uOily: { value: 0 },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
@@ -235,7 +237,7 @@ export class Water {
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
         uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
-        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil; uniform float uOily; uniform vec2 uBeamB;
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil, uDye; uniform float uDyed; uniform float uOily; uniform vec2 uBeamB;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
         vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
@@ -348,6 +350,14 @@ export class Water {
           col = mix(col, vec3(.10, .26, .28) * (light + warm), clamp(cover * .55, 0., .42));
           float lit = .42 + .75 * max(dot(N, normalize(vec3(uSunSky.x, .55, uSunSky.z))), 0.);
           vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade * (light + warm);
+          if (uDyed > 0.) {
+            // Foam behind a boat with a coloured wake. It glows a little, so it also shows at night.
+            vec4 dye = texture2D(uDye, uv);
+            float share = clamp(dye.a * 1.5, 0., 1.) * smoothstep(.02, .3, wake);
+            vec3 hue = dye.rgb / max(dye.a, .001);
+            white = mix(white, hue * (dot(white, vec3(.4)) + .10), share * .85);
+            col = mix(col, col * .6 + hue * .10 * (light + warm + .4), share * clamp(wake * 1.4, 0., 1.) * .7);
+          }
           col = mix(col, white, clamp(foam, 0., 1.) * .94 * (1. - .75 * oily));
 
           col *= 1. - hole * .5 * (1. - foam);
@@ -430,6 +440,13 @@ export class Water {
     const u = this.mesh.material.uniforms;
     u.uBeam!.value.set(x, z, angle, power);
     u.uBeamB!.value.set(width, reach);
+  }
+
+  /** Coloured wakes. */
+  tint(tint: WakeTint): void {
+    const u = this.mesh.material.uniforms;
+    u.uDye!.value = tint.texture;
+    u.uDyed!.value = tint.active ? 1 : 0;
   }
 
   /** Oil and fire on the water. */

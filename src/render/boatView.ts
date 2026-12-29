@@ -3,7 +3,9 @@ import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
 import type { BoatState, BoatType } from '../core/types';
 import type { World } from '../core/world';
+import { readLook } from '../data/looks';
 import { makeGunboat } from './gunboat';
+import { makeFlag, type Flag } from './livery';
 
 const SOOT = new THREE.Color('#0d0c0b');
 const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
@@ -25,13 +27,14 @@ export class BoatView {
   private squashSpeed = 0;
   private down = 0;
   private dim = 0;
+  private readonly flag: Flag | null;
 
   /** The player's own boat has an outline that shows while diving. Others show theirs only in a searchlight. */
-  constructor(private readonly world: World, readonly color: string, own: boolean, readonly type: BoatType) {
+  constructor(private readonly world: World, readonly color: string, own: boolean, readonly type: BoatType, readonly look = '') {
     this.group.add(this.body, this.outline);
     this.group.rotation.order = 'YXZ';
 
-    const { model, jets, paint } = makeGunboat(color, own, type);
+    const { model, jets, paint } = makeGunboat(color, own, type, look);
     this.jets = jets;
     this.paint = paint.map((material) => ({ material, fresh: material.color.clone(), glow: material.emissiveIntensity }));
     this.body.add(model);
@@ -62,6 +65,9 @@ export class BoatView {
       });
       this.outline.add(copy);
     }
+    // After the outline, which stays the plain shape of the hull.
+    this.flag = makeFlag(readLook(look));
+    if (this.flag) this.body.add(this.flag.group);
   }
 
   /** The wreck lifts its bow, rolls over and slides under. */
@@ -135,6 +141,7 @@ export class BoatView {
     for (const p of this.paint) p.material.emissiveIntensity = p.glow * (1 - this.burnt * 0.8) * (1 - this.dim);
     this.jets.emissiveIntensity = b.boostTime > 0 ? 26 : active ? 12 : clamp(fwd / 25, 0, 1) ** 2 * 0.5;
 
+    if (this.flag) this.flag.wave.value += dt * (6 + clamp(fwd, 0, 40) * 0.45);
     const hidden = b.submerge > 0.55;
     // Blinks while protected after coming back.
     this.body.visible = !hidden && (b.safeFor <= 0 || Math.sin(time * 26) > -0.35);

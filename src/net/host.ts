@@ -1,3 +1,4 @@
+import { packLook, readLook } from '../data/looks';
 import { IDLE_INPUT, type BoatInput, type BoatType } from '../core/types';
 import type { World } from '../core/world';
 import { MAPS } from '../data';
@@ -90,10 +91,10 @@ export class Host {
   private sentTick = -1;
 
   /** `own` is the player at this device. A server has none. */
-  constructor(private readonly world: World, private readonly session: LocalSession, private readonly skirmish: Skirmish, private readonly own: { name: string; boat: BoatType } | null, public rules: Rules, private readonly now: () => number = () => performance.now() / 1000) {
+  constructor(private readonly world: World, private readonly session: LocalSession, private readonly skirmish: Skirmish, private readonly own: { name: string; boat: BoatType; look?: string } | null, public rules: Rules, private readonly now: () => number = () => performance.now() / 1000) {
     this.stirred = now();
     if (!own) return;
-    this.members.push({ id: 0, name: cleanName(own.name), boat: own.boat, team: 0 });
+    this.members.push({ id: 0, name: cleanName(own.name), boat: own.boat, team: 0, look: packLook(readLook(own.look)) });
     this.lead = 0;
   }
 
@@ -144,7 +145,7 @@ export class Host {
     const id = back ? old.id : free.find((n) => !kept.includes(n)) ?? free[0];
     if (id === undefined) { this.refuse(guest, 'full'); return; }
     const count = (team: number) => this.members.filter((o) => o.team === team).length;
-    guest.member = { id, name: cleanName(m.name, id), boat: isBoat(m.boat) ? m.boat : 'balanced', team: back ? old.team : count(1) < count(0) ? 1 : 0 };
+    guest.member = { id, name: cleanName(m.name, id), boat: isBoat(m.boat) ? m.boat : 'balanced', team: back ? old.team : count(1) < count(0) ? 1 : 0, look: packLook(readLook(m.look)) };
     guest.driver = new RemoteController(id);
     this.left.delete(guest.token);
     this.members.push(guest.member);

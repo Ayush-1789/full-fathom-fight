@@ -116,6 +116,10 @@ Their habits are numbers in `src/data/roster.json`.
 
 ## Controls
 
+**Career** on the title screen keeps your wins, sinks, longest run and best match on each map and boat. Sinks, wins and three small challenges a day give points, and points give ranks with new paint, flags and wake colours. They only change how your boat looks, and friends see them too. The captain who sank you most, at least three times, becomes your rival and goes for you more often. Everything is saved in the browser on this device, and nothing is sent anywhere except your look in a match with friends.
+
+After a match you see your damage, accuracy and favourite weapon, and awards such as Most rams or Deepest hunter.
+
 On a phone, hold it sideways: the left thumb steers and the right thumb has the buttons. The tutorial on the title screen teaches every move in 8 short steps.
 
 These are the standard keys. **Controls** on the title or pause screen changes them, and on a phone it moves and resizes the buttons.

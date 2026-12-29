@@ -1,0 +1,59 @@
+{
+  "winPoints": 5, "challengePoints": 5, "rivalFrom": 3,
+  "ranks": [
+    ["Deckhand", 0], ["Helmsman", 8], ["Boatswain", 20], ["First mate", 40], ["Lieutenant", 70],
+    ["Commander", 110], ["Captain", 160], ["Commodore", 225], ["Admiral", 310], ["Legend", 420]
+  ],
+  "paint": [
+    { "id": "grey", "name": "Navy grey", "rank": 0 },
+    { "id": "deep", "name": "Two-tone blue", "rank": 1, "pattern": 1, "colors": ["#2c4a63", "#7a2d24", "#c8ccc8"] },
+    { "id": "dazzle", "name": "Dazzle", "rank": 3, "pattern": 2, "colors": ["#b9bfc0", "#1d2a38", "#4d6f86"] },
+    { "id": "jungle", "name": "Jungle", "rank": 4, "pattern": 3, "colors": ["#4d5a3c", "#25301f", "#7a6f4e"] },
+    { "id": "arctic", "name": "Arctic", "rank": 6, "pattern": 3, "colors": ["#c3cdd2", "#8799a4", "#5b6e7b"] },
+    { "id": "tiger", "name": "Tiger", "rank": 7, "pattern": 4, "colors": ["#a4672a", "#17130f", "#17130f"] },
+    { "id": "digital", "name": "Digital", "rank": 8, "pattern": 5, "colors": ["#5c6f7c", "#26333d", "#92a3ac"] },
+    { "id": "gold", "name": "Black and gold", "rank": 9, "pattern": 1, "colors": ["#191a1d", "#b58a3a", "#b58a3a"] }
+  ],
+  "flag": [
+    { "id": "none", "name": "No flag", "rank": 0 },
+    { "id": "anchor", "name": "Anchor", "rank": 1 },
+    { "id": "chequered", "name": "Chequered", "rank": 4 },
+    { "id": "skull", "name": "Skull", "rank": 6 },
+    { "id": "gale", "name": "Gale warning", "rank": 8 },
+    { "id": "crown", "name": "Crown", "rank": 9 }
+  ],
+  "wake": [
+    { "id": "white", "name": "White", "rank": 0 },
+    { "id": "green", "name": "Sea green", "rank": 2, "color": "#2fe0a0" },
+    { "id": "amber", "name": "Amber", "rank": 5, "color": "#ff9a2e" },
+    { "id": "crimson", "name": "Crimson", "rank": 7, "color": "#ff3038" },
+    { "id": "violet", "name": "Violet", "rank": 9, "color": "#a45cff" }
+  ],
+  "challenges": [
+    [
+      { "id": "sinks", "text": "Sink 6 boats", "need": 6, "on": "sink" },
+      { "id": "damage", "text": "Deal 500 damage", "need": 500, "on": "damage" },
+      { "id": "shells", "text": "Hit 30 cannon shots", "need": 30, "on": "hit", "cause": ["cannon"] },
+      { "id": "streak", "text": "Sink 3 boats in a row without going down", "need": 3, "on": "streak" },
+      { "id": "under", "text": "Spend 45 seconds under water", "need": 45, "on": "under" },
+      { "id": "crates", "text": "Pick up 8 weapons", "need": 8, "on": "pickup" }
+    ],
+    [
+      { "id": "rams", "text": "Sink 2 boats by ramming", "need": 2, "on": "sink", "cause": ["ram"] },
+      { "id": "surface", "text": "Sink someone by surfacing", "need": 1, "on": "sink", "cause": ["surfacing"] },
+      { "id": "torpedo", "text": "Sink 2 boats with torpedoes", "need": 2, "on": "sink", "cause": ["torpedo"] },
+      { "id": "mine", "text": "Hit 3 boats with mines", "need": 3, "on": "hit", "cause": ["mine"] },
+      { "id": "mortar", "text": "Hit 3 boats with the mortar or rockets", "need": 3, "on": "hit", "cause": ["mortar", "rocket"] },
+      { "id": "supply", "text": "Sink the supply ship", "need": 1, "on": "supplySunk" }
+    ],
+    [
+      { "id": "ice", "text": "Ice bay: drop ice on 2 boats", "need": 2, "on": "hit", "cause": ["icefall"] },
+      { "id": "guns", "text": "Harbour: take the fort guns twice", "need": 2, "on": "gunsTaken" },
+      { "id": "oil", "text": "Oil field: light the oil 3 times", "need": 3, "on": "ignite" },
+      { "id": "rig", "text": "Oil field: blow up 2 rigs", "need": 2, "on": "break", "kind": "rig" },
+      { "id": "storm", "text": "Finish 2 matches in a night storm", "need": 2, "on": "match", "weather": "storm" },
+      { "id": "win", "text": "Win a match", "need": 1, "on": "win" },
+      { "id": "capture", "text": "Win a Capture match", "need": 1, "on": "win", "mode": "zones" }
+    ]
+  ]
+}
