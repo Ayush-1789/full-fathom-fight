@@ -6,7 +6,7 @@ import type { BoatState, Cause, GameEvent, ItemType } from '../core/types';
 import type { World } from '../core/world';
 import { STREAK } from '../core/combat';
 import { ROSTER, TEAMS } from '../data';
-import { colorOf, nameOf } from './names';
+import { colorOf, isCaptain, nameOf } from './names';
 import { ITEM_ICONS } from '../render/arsenal';
 import type { GameRenderer } from '../render/gameRenderer';
 import type { Frame } from '../session/localSession';
@@ -26,7 +26,8 @@ const make = (className: string, parent: HTMLElement) => {
 const STREAKS = ['', '', 'Two in a row', 'Three in a row', 'Rampage', 'Unstoppable', 'Nobody is safe'];
 const streakName = (n: number) => STREAKS[n] ?? `Terror of the bay, ${n} in a row`;
 
-interface Label { box: HTMLElement; bar: HTMLElement; streak: HTMLElement }
+interface Area { left: number; right: number; top: number; bottom: number }
+interface Label { box: HTMLElement; text: Text; bar: HTMLElement; streak: HTMLElement }
 
 /** Everything on top of the picture. Plain HTML, and it only reads from the core. */
 export class Hud {
@@ -67,6 +68,10 @@ export class Hud {
   private readonly threats: HTMLElement[] = [];
   private readonly hurts: { el: HTMLElement; x: number; z: number; left: number }[] = [];
   private toastTimer = 0;
+  /** Parts of the screen with big text, which names over places stay out of. */
+  private taken: Area[] = [];
+  private readonly drops = new WeakMap<HTMLElement, number>();
+  private readonly holdBox = get('hold');
   private late = 1;
   private shownItem = '';
   private shownTally = '';
@@ -77,7 +82,7 @@ export class Hud {
   /** Set in touch mode, where a short tap on Dive is a common mistake. */
   tapHint = () => false;
 
-  constructor(private readonly world: World, private readonly renderer: GameRenderer, private readonly me = 0) {
+  constructor(private readonly world: World, private readonly renderer: GameRenderer, public me = 0) {
     this.diveRing.style.strokeDasharray = `${RING}`;
   }
 
@@ -86,6 +91,9 @@ export class Hud {
     this.feed.replaceChildren();
     for (const h of this.hurts) h.el.remove();
     this.hurts.length = 0;
+    for (const l of this.labels.values()) l.box.remove();
+    this.labels.clear();
+    this.shownTally = '';
     this.late = 1;
     this.rigAt = -9;
     this.toast.classList.remove('show');
@@ -114,7 +122,27 @@ export class Hud {
     this.toast.textContent = text;
     this.replay(this.toast);
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('show'), seconds * 1000);
+    this.toastTimer = window.setTimeout(() => { this.toast.classList.remove('show'); this.arrange(); }, seconds * 1000);
+    this.arrange();
+  }
+
+  /** Keeps the message under the clock, and notes where both are. */
+  private arrange(): void {
+    const clock = get('clock').getBoundingClientRect();
+    this.taken = clock.height ? [clock] : [];
+    if (!this.toast.classList.contains('show')) return;
+    this.toast.style.top = `${Math.max(innerHeight * 0.2, clock.bottom + 8)}px`;
+    const text = document.createRange();
+    text.selectNodeContents(this.toast);
+    this.taken.push(text.getBoundingClientRect());
+  }
+
+  /** How far a held key has come. No text hides it. */
+  hold(text: string, done: number): void {
+    this.holdBox.classList.toggle('on', !!text);
+    if (!text) return;
+    if (this.holdBox.firstElementChild!.textContent !== text) this.holdBox.firstElementChild!.textContent = text;
+    this.holdBox.querySelector('i')!.style.transform = `scaleX(${clamp(done, 0, 1)})`;
   }
 
   onEvent(e: GameEvent, frame: Frame): void {
@@ -151,7 +179,7 @@ export class Hud {
       if (from) this.hurts.push({ el: make('hurt', this.arrowBox), x: from.x, z: from.z, left: 1.2 });
     }
     if (e.type === 'sink') {
-      const how = CAUSES[e.cause], line = ROSTER[e.by]?.line;
+      const how = CAUSES[e.cause], line = isCaptain(e.by) ? ROSTER[e.by]?.line : '';
       this.sunkBy.textContent = e.by >= 0 ? `Sunk by ${nameOf(e.by)} (${how})` : `Sunk (${how})`;
       this.sunkHow.textContent = line ? `${nameOf(e.by)} ${line}` : '';
     }
@@ -182,10 +210,18 @@ export class Hud {
     setTimeout(() => row.remove(), 6000);
   }
 
+  /** A line about people coming and going. */
+  note(text: string): void {
+    const row = make('row', this.feed);
+    row.textContent = text;
+    while (this.feed.children.length > 4) this.feed.firstElementChild!.remove();
+    setTimeout(() => row.remove(), 6000);
+  }
+
   private zoneNews(e: { type: 'zoneTaken' | 'zoneLost'; zone: string; team: number }): void {
     const zone = this.world.zones.find((z) => z.id === e.zone)?.name ?? '';
     const ours = e.team === this.world.boats.find((b) => b.id === this.me)?.team;
-    if (e.type === 'zoneTaken') this.say(`${ours ? 'We took' : 'Red took'} the ${zone.toLowerCase()}`, 1.6);
+    if (e.type === 'zoneTaken') this.say(`${ours ? 'We' : TEAMS[e.team]?.name ?? 'They'} took the ${zone.toLowerCase()}`, 1.6);
     else if (ours) this.say(`We lost the ${zone.toLowerCase()}`, 1.6);
   }
 
@@ -197,8 +233,28 @@ export class Hud {
   private pin(e: HTMLElement, x: number, y: number, z: number): boolean {
     const p = this.renderer.project(x, y, z);
     e.hidden = !p || p.x < 30 || p.x > innerWidth - 30;
-    if (p && !e.hidden) e.style.transform = `translate(${p.x.toFixed(1)}px, ${clamp(p.y, innerHeight * 0.2, innerHeight * 0.6).toFixed(1)}px) translate(-50%, -100%)`;
+    if (p && !e.hidden) this.pins.push({ e, x: p.x, y: clamp(p.y, innerHeight * 0.2, innerHeight * 0.6) });
     return !e.hidden;
+  }
+  private pins: { e: HTMLElement; x: number; y: number }[] = [];
+
+  /** Places the names. One that would lie under big text or another name moves down below it. */
+  private placePins(dt: number): void {
+    const taken = [...this.taken];
+    for (const { e, x, y } of this.pins.sort((a, b) => a.y - b.y)) {
+      const half = e.textContent!.length * 3.9 + 8, high = 27;
+      let low = y;
+      for (let again = true; again;) {
+        const t = taken.find((o) => x + half > o.left && x - half < o.right && low > o.top && low - high < o.bottom);
+        again = !!t;
+        if (t) low = t.bottom + high + 1;
+      }
+      taken.push({ left: x - half, right: x + half, top: low - high, bottom: low });
+      const before = this.drops.get(e) ?? low - y, drop = before + (low - y - before) * Math.min(1, dt * 14);
+      this.drops.set(e, drop);
+      e.style.transform = `translate(${x.toFixed(1)}px, ${(y + drop).toFixed(1)}px) translate(-50%, -100%)`;
+    }
+    this.pins = [];
   }
 
   /** Names over the fort guns and the supply ship. */
@@ -230,14 +286,11 @@ export class Hud {
   private zones(b: BoatState): void {
     this.world.zones.forEach((z, i) => {
       const e = (this.zoneMarks[i] ??= make('zone', this.labelBox));
-      const p = this.renderer.project(z.x, 9, z.z);
-      e.hidden = !p || p.x < 30 || p.x > innerWidth - 30;
-      if (!p || e.hidden) return;
+      if (!this.pin(e, z.x, 9, z.z)) return;
       e.style.setProperty('--c', TEAMS[z.owner]?.color ?? '#e9eef2');
       const d = Math.hypot(z.x - b.x, z.z - b.z);
       const text = d < z.radius ? (z.contested ? `${z.name}: contested` : z.name) : `${z.name} ${Math.round(d)} m`;
       if (e.textContent !== text) e.textContent = text;
-      e.style.transform = `translate(${p.x.toFixed(1)}px, ${clamp(p.y, innerHeight * 0.2, innerHeight * 0.6).toFixed(1)}px) translate(-50%, -100%)`;
     });
     for (let i = this.world.zones.length; i < this.zoneMarks.length; i++) this.zoneMarks[i]!.hidden = true;
   }
@@ -285,6 +338,7 @@ export class Hud {
     this.enemies(b, frame);
     this.zones(b);
     this.targets(b, frame);
+    this.placePins(dt);
 
     const own = this.world.boats.find((o) => o.id === this.me)!, ready = !b.sunk && canBeHit(b);
     const target = ready ? aimTarget(this.world, own) : null, tall = ready && !target ? aimTall(this.world, own) : null;
@@ -349,8 +403,9 @@ export class Hud {
       if (!l) {
         const box = make('label', this.labelBox);
         const name = make('name', box);
-        name.textContent = nameOf(o.id);
-        l = { box, bar: make('fill', make('mini', box)), streak: make('streak', name) };
+        const text = document.createTextNode('');
+        name.append(text);
+        l = { box, text, bar: make('fill', make('mini', box)), streak: make('streak', name) };
         this.labels.set(o.id, l);
       }
       const d = Math.hypot(o.x - b.x, o.z - b.z);
@@ -360,6 +415,8 @@ export class Hud {
       const p = o.sunk || (isUnder(o) && !lit) || d > 130 || (o.team !== b.team && this.world.dark(b, o, frame.time)) || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
       l.box.hidden = !p;
       if (!p) continue;
+      // A bot may have taken over from somebody who left.
+      if (l.text.data !== nameOf(o.id)) l.text.data = nameOf(o.id);
       l.box.style.setProperty('--c', colorOf(this.world, o.id));
       l.box.classList.toggle('friend', o.team === b.team);
       const streak = o.streak >= STREAK ? String(o.streak) : '';
@@ -407,6 +464,7 @@ export class Hud {
     box.dataset.late = String(left <= 10);
     get('clock-time').textContent = text.split('|')[0]!;
     get('clock-note').textContent = note;
+    this.arrange();
   }
 
   private status(b: BoatState, dt: number): void {
@@ -436,7 +494,7 @@ export class Hud {
     }
     this.clock();
     const order = this.world.standings();
-    const tally = this.world.mode + order.map((o) => `${o.id}:${o.sinks}/${o.id === this.me ? o.deaths : ''}`).join();
+    const tally = this.world.mode + order.map((o) => `${nameOf(o.id)}:${o.sinks}/${o.id === this.me ? o.deaths : ''}`).join();
     if (tally !== this.shownTally) {
       this.shownTally = tally;
       this.tally.replaceChildren();

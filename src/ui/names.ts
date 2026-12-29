@@ -1,7 +1,18 @@
 import type { World } from '../core/world';
 import { ROSTER, TEAMS } from '../data';
 
-export const nameOf = (id: number) => ROSTER[id]?.name ?? 'The sea';
+/** Names of the people in an online match, by boat. Empty when playing alone. */
+const people = new Map<number, string>();
+
+export function setPeople(list: readonly { id: number; name: string }[]): void {
+  people.clear();
+  for (const p of list) people.set(p.id, p.name);
+}
+
+/** Whether a bot captain drives this boat, with its own voice and habits. */
+export const isCaptain = (id: number) => id > 0 && id < ROSTER.length && !people.has(id);
+
+export const nameOf = (id: number) => people.get(id) ?? ROSTER[id]?.name ?? 'The sea';
 
 export const captainColor = (id: number) => ROSTER[id]?.color ?? '#a3b0bb';
 

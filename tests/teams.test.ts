@@ -110,6 +110,20 @@ describe('capture', () => {
   });
 });
 
+describe('a match alone', () => {
+  it('is a draw when the best two have the same sinks and losses', () => {
+    const m = match('solo');
+    expect(m.w.leader()).toBe(-1);
+    hurt(m.w, m.foe, 200, 0, 'cannon', m.events);
+    expect(m.w.leader()).toBe(0);
+    hurt(m.w, m.foe2, 200, m.mate.id, 'cannon', m.events);
+    expect(m.w.leader()).toBe(-1);
+    // Then the one that lost fewer boats is ahead.
+    hurt(m.w, m.a, 200, -1, 'whirlpool', m.events);
+    expect(m.w.leader()).toBe(m.mate.team);
+  });
+});
+
 describe('streaks', () => {
   it('count sinks in a row and end when the boat is sunk', () => {
     const m = match('solo');

@@ -9,7 +9,7 @@ export class Haptics {
   private busyUntil = 0;
   private strength = 0;
 
-  constructor(private readonly me: number, private readonly touching: () => boolean) {
+  constructor(public me: number, private readonly touching: () => boolean) {
     try { this.on = localStorage.getItem(STORE) !== 'off'; } catch { /* On by default. */ }
   }
 

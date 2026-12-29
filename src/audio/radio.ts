@@ -5,6 +5,7 @@ import type { World } from '../core/world';
 import { ROSTER } from '../data';
 import LINES from '../data/voices.json';
 import type { Frame } from '../session/localSession';
+import { isCaptain } from '../ui/names';
 
 export type Line = keyof typeof LINES;
 export interface Spoken { who: string; text: string; seconds: number }
@@ -19,7 +20,7 @@ export class Radio {
   private warnedLow = false;
 
   /** `say` plays a clip, or stops the one that is playing. */
-  constructor(private readonly world: World, private readonly me: number, private readonly say: (line: Line, spoken: Spoken) => void) {}
+  constructor(private readonly world: World, public me: number, private readonly say: (line: Line, spoken: Spoken) => void) {}
 
   reset(): void {
     this.freeAt = this.weight = 0;
@@ -49,6 +50,8 @@ export class Radio {
   }
 
   private captain(id: number, what: 'taunt' | 'sunk'): Line | null {
+    // People speak for themselves.
+    if (!isCaptain(id)) return null;
     const line = `${ROSTER[id]?.name}.${what}`;
     return line in LINES ? (line as Line) : null;
   }

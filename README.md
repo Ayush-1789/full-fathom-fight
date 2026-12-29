@@ -17,7 +17,7 @@ npm run dev      # opens the game in your browser
 | --- | --- |
 | `npm test` | Runs the rule tests |
 | `npm run typecheck` | Checks types. The core is checked without browser types |
-| `npm run dev -- --host` | Also shows an address to open on a phone on the same Wi-Fi |
+| `npm run wifi` | Like `npm run dev`, but other devices on the same Wi-Fi can open it too, to test playing together |
 | `npm run build` | Makes the release version in `dist/` |
 | `npm run preview` | Opens the release version |
 
@@ -60,6 +60,15 @@ The supply ship's crates smoke orange and sink after 40 seconds. They hold:
 | Autocannon | The cannon fires very fast for 6 seconds |
 
 Your crew and the other captains talk over the radio, with the words on screen. The music builds up when you are nearly sunk, on a streak or in the final rush. The pause menu has a volume for each.
+
+## Playing with friends
+
+**Play with friends** on the title screen. One player hosts and gets a code of 4 letters, a QR code and a link. Up to 7 friends join with any of them, also in the middle of a match. The host chooses the map, weather and kind of match, and bots take the empty boats if wanted.
+
+- The match runs on the host's device, and the others talk to it directly (WebRTC). [PeerJS](https://peerjs.com)'s free service is only used to find each other, and a Google STUN server to find the way between two networks. There is no relay, so some networks that keep devices apart, such as guest Wi-Fi, do not work.
+- The own boat moves at once on every device and is corrected by the host. Everybody else is shown about 0.1 seconds late.
+- When somebody drops out, a bot takes over the boat. The game keeps trying for 40 seconds to get back in, with the same boat and score.
+- When the host leaves, the match ends for everyone.
 
 ## The maps
 
@@ -110,9 +119,10 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 | `src/data` | Every gameplay number, in JSON files. `combat.json` has the weapons, `match.json` the clock, tide, sea events, storm, supply ship and fort guns, `voices.json` the radio lines, `map-*.json` the maps, `breaks.json` what can be destroyed, `bots.json` the bots |
 | `src/core` | The game rules. No graphics, browser or network code |
 | `src/session` | Runs the core 30 steps a second, sets up matches and the tutorial, records the replay, and can fake internet lag |
+| `src/net` | Playing with friends: `room.ts` finds the other device, `host.ts` runs the match, `client.ts` is a guest's place in the room, `guest.ts` shows the match there, `wire.ts` has the messages |
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |
 | `src/render` | Three.js drawing. Reads the core and never changes it |
 | `src/ui`, `src/audio` | Menus, HUD, vibration, tuning panel, sound and music |
-| `tests` | Tests for combat, matches, breakable scenery, the supply ship, teams, the replay, sea events, bots, controls, the tutorial, diving, driving and the code rules |
+| `tests` | Tests for combat, matches, breakable scenery, the supply ship, teams, the replay, playing with friends, sea events, bots, controls, the tutorial, diving, driving and the code rules |
 
 The wave formula exists twice: `src/core/waves.ts` for the rules and `src/render/water.ts` for the picture. The whirlpool and giant wave do too, in `src/core/match.ts`. Change both together.

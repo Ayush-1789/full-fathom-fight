@@ -19,7 +19,7 @@
   ],
   "zones": [
     { "id": "glacier", "name": "Glacier", "x": 0, "z": 100, "radius": 18 },
-    { "id": "wreck", "name": "Icebreaker", "x": 46, "z": -60, "radius": 16 },
+    { "id": "wreck", "name": "Icebreaker", "x": 104, "z": -54, "radius": 16 },
     { "id": "alley", "name": "Icebergs", "x": -96, "z": -48, "radius": 18 }
   ],
   "route": [[60, -220], [50, -176], [34, -140], [10, -104], [-2, -70], [-6, -36], [6, -4], [30, 26], [52, 58], [66, 92], [84, 124], [108, 152], [136, 184]],

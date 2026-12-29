@@ -1,6 +1,6 @@
-import type { BoatType, GameConfig, MatchMode, Weather } from '../core/types';
+import type { BoatState, BoatType, GameConfig, MatchMode, Weather } from '../core/types';
 import type { World } from '../core/world';
-import { ROSTER, TEAMS, type MapId } from '../data';
+import { TEAMS, type MapId } from '../data';
 import { colorOf, nameOf } from './names';
 
 const get = (id: string) => document.getElementById(id)!;
@@ -13,8 +13,8 @@ export const BOATS: Record<BoatType, { name: string; line: string }> = {
 };
 export const MODES: Record<MatchMode, { name: string; line: string; goal: string }> = {
   solo: { name: 'Free for all', line: 'Everyone alone. Most sinks wins.', goal: 'Most sinks wins' },
-  teams: { name: 'Team fight', line: 'Four against four. Most sinks together wins.', goal: 'Your team is blue. Sink the reds' },
-  zones: { name: 'Capture', line: 'Four against four. Hold the marked zones to score.', goal: 'Your team is blue. Sail into the rings to take them' },
+  teams: { name: 'Team fight', line: 'Four against four. Most sinks together wins.', goal: 'Sink the other team' },
+  zones: { name: 'Capture', line: 'Four against four. Hold the marked zones to score.', goal: 'Sail into the rings to take them' },
 };
 
 export const PLACES: Record<MapId, { name: string; line: string }> = {
@@ -26,6 +26,9 @@ export const WEATHERS: Record<Weather, { name: string; line: string }> = {
   day: { name: 'Day', line: '' },
   storm: { name: 'Night storm', line: 'Big waves. The searchlight shows hidden boats.' },
 };
+
+/** What to do, said at the start of a match. */
+export const goalFor = (mode: MatchMode, team: number) => (mode === 'solo' ? '' : `Your team is ${TEAMS[team]!.name.toLowerCase()}. `) + MODES[mode].goal;
 
 const make = (tag: string, className: string, text = '') => {
   const e = document.createElement(tag);
@@ -92,27 +95,32 @@ export class Setup {
 }
 const STATS = [['Speed', 'topSpeed'], ['Turning', 'turnRate'], ['Hull', 'health'], ['Ram', 'ramDamage'], ['Dive', 'maxDiveTime']] as const;
 
-/** Fills the results at the end of a match. Returns whether the player won. */
-export function showResults(world: World, me: number): boolean {
+/** Fills the results at the end of a match. */
+export function showResults(world: World, me: number): 'won' | 'lost' | 'draw' {
   const order = world.standings(), own = world.boats.find((b) => b.id === me)!;
   const ahead = world.leader(), won = ahead === own.team;
-  const place = order.indexOf(own) + 1;
+  // Boats with the same sinks and losses share a place.
+  const level = (a: BoatState, b: BoatState) => a.sinks === b.sinks && a.deaths === b.deaths;
+  const placeOf = (b: BoatState) => order.findIndex((o) => level(o, b)) + 1;
+  const place = placeOf(own);
   if (world.mode === 'solo') {
-    get('over-title').textContent = won ? 'You won' : `${nameOf(order[0]!.id)} won`;
-    const word = ['', '1st', '2nd', '3rd'][place] ?? `${place}th`;
-    get('over-line').textContent = won ? 'The bay is yours.' : `You came ${word} of ${order.length}.`;
+    const top = order.filter((b) => level(b, order[0]!)), word = ['', '1st', '2nd', '3rd'][place] ?? `${place}th`;
+    get('over-title').textContent = ahead < 0 ? 'A draw' : won ? 'You won' : `${nameOf(order[0]!.id)} won`;
+    const names = [...top].sort((a, b) => Number(b === own) - Number(a === own)).map((b) => (b === own ? 'You' : nameOf(b.id)));
+    const tied = names.length > 3 ? `${names.length} captains finished level` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} finished level`;
+    get('over-line').textContent = won ? 'The bay is yours.' : ahead >= 0 ? `You came ${word} of ${order.length}.` : top.includes(own) ? `${tied}.` : `${tied}. You came ${word} of ${order.length}.`;
   } else {
     const [a, b] = world.teamScore.map(Math.floor) as [number, number];
     get('over-title').textContent = ahead < 0 ? 'A draw' : won ? 'Your team won' : `${TEAMS[ahead]!.name} team won`;
     get('over-line').textContent = `Blue ${a}, Red ${b}${a === b && ahead >= 0 ? '. Fewer boats lost decided it' : ''}`;
     order.sort((p, q) => p.team - q.team);
   }
-  const rows = order.map((b, i) => {
-    const row = make('tr', b.id === me ? 'me' : ''), who = make('td', 'who', ROSTER[b.id]!.name);
+  const rows = order.map((b) => {
+    const row = make('tr', b.id === me ? 'me' : ''), who = make('td', 'who', nameOf(b.id));
     who.style.setProperty('--c', colorOf(world, b.id));
-    row.append(make('td', '', world.mode === 'solo' ? String(i + 1) : ''), who, make('td', 'dim', BOATS[b.type].name), make('td', 'num', String(b.sinks)), make('td', 'num', String(b.deaths)));
+    row.append(make('td', '', world.mode === 'solo' ? String(placeOf(b)) : ''), who, make('td', 'dim', BOATS[b.type].name), make('td', 'num', String(b.sinks)), make('td', 'num', String(b.deaths)));
     return row;
   });
   get('over-rows').replaceChildren(...rows);
-  return won;
+  return ahead < 0 ? 'draw' : won ? 'won' : 'lost';
 }

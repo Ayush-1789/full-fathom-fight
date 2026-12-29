@@ -26,6 +26,9 @@ export class Sound {
   private voiceGain!: GainNode;
   private voices: AudioBuffer | null = null;
   private speaking: AudioBufferSourceNode | null = null;
+  private voicesAhead: Promise<AudioBuffer> | null = null;
+  /** The latest line that was called before the voices were ready. */
+  private early: { line: Line; at: number } | null = null;
   /** The music steps back while somebody talks. */
   private talkUntil = 0;
   private score: Score | null = null;
@@ -53,6 +56,24 @@ export class Sound {
     try {
       Object.assign(this.settings, JSON.parse(localStorage.getItem('full-fathom-fight-sound') ?? '{}'));
     } catch { /* Storage can be blocked. The defaults are fine. */ }
+  }
+
+  /** Gets the voices ready ahead, so the first match does not start in silence. Browsers allow this before the first click. */
+  preload(): Promise<AudioBuffer> {
+    this.voicesAhead ??= fetch('./audio/voices.ogg').then(async (r) => new OfflineAudioContext(1, 1, 44100).decodeAudioData(await r.arrayBuffer()));
+    this.voicesAhead.then((v) => { this.voices = v; }, () => { this.voicesAhead = null; });
+    return this.voicesAhead;
+  }
+
+  private async loadVoices(): Promise<void> {
+    try {
+      await this.preload();
+    } catch (err) {
+      console.warn('No radio voices', err);
+      return;
+    }
+    if (this.early && performance.now() - this.early.at < 2500) this.speak(this.early.line);
+    this.early = null;
   }
 
   /** Browsers only allow sound after a click or key press, so call this from one. */
@@ -118,6 +139,7 @@ export class Sound {
     };
     this.engine = { low: osc('sawtooth', 0.5), high: osc('square', 0.22), filter, gain: engineGain };
 
+    void this.loadVoices();
     await Promise.all(
       (Object.keys(FILES) as Clip[]).map(async (name) => {
         try {
@@ -137,11 +159,6 @@ export class Sound {
     this.loop('water', this.waterGain);
     this.bubbleGain = gain(this.effectsGain, 0);
     this.loop('bubbles', this.bubbleGain);
-    try {
-      this.voices = await ctx.decodeAudioData(await (await fetch('./audio/voices.ogg')).arrayBuffer());
-    } catch (err) {
-      console.warn('No radio voices', err);
-    }
   }
 
   applySettings(): void {
@@ -159,7 +176,8 @@ export class Sound {
 
   /** Speaks one line over the radio. It cuts off whoever was talking. */
   speak(line: Line): void {
-    if (!this.ctx || !this.voices || this.settings.voices === 0) return;
+    if (this.settings.voices === 0) return;
+    if (!this.ctx || !this.voices) { this.early = { line, at: performance.now() }; return; }
     const [from, seconds] = VOICES[line] as [number, number, string];
     try { this.speaking?.stop(); } catch { /* It had ended. */ }
     const s = (this.speaking = this.ctx.createBufferSource());
@@ -373,8 +391,8 @@ export class Sound {
   }
 
   /** A short rising call for a win, a falling one otherwise. */
-  matchOver(won: boolean): void {
-    (won ? [262, 330, 392, 523] : [392, 330, 294, 262]).forEach((f, i) => {
+  matchOver(end: 'won' | 'lost' | 'draw'): void {
+    (end === 'won' ? [262, 330, 392, 523] : end === 'draw' ? [294, 392, 294, 392] : [392, 330, 294, 262]).forEach((f, i) => {
       this.tone(f, f, i === 3 ? 1.1 : 0.32, 0.2, 'sawtooth', i * 0.2);
       this.tone(f / 2, f / 2, i === 3 ? 1.1 : 0.32, 0.24, 'triangle', i * 0.2);
     });

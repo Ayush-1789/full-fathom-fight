@@ -54,7 +54,7 @@ export class World {
   private seaAt = -1;
   private seaNow: SeaState = CALM;
 
-  constructor(readonly config: GameConfig, readonly seed: number) {
+  constructor(readonly config: GameConfig, public seed: number) {
     this.place = config.map;
     this.calmAmplitude = config.sea.amplitude;
     this.pieces = makePieces(this);
@@ -63,6 +63,25 @@ export class World {
     this.phases = wavePhases(config.sea, seed);
     this.plan = planSea(config.match, seed, 0);
     this.crates = makeCrates(this);
+  }
+
+  /** Takes over the waves and the clock of a match that runs on another device. */
+  follow(m: { seed: number; mode: MatchMode; round: number; startTick: number; timed: boolean; over: boolean }): void {
+    this.phases.splice(0, this.phases.length, ...wavePhases(this.config.sea, m.seed));
+    this.seed = m.seed;
+    this.mode = m.mode;
+    this.round = m.round;
+    this.startTick = m.startTick;
+    this.timed = m.timed;
+    this.over = m.over;
+    this.seaAt = -1;
+    this.plan = planSea(this.config.match, m.seed, m.round);
+  }
+
+  /** What another device needs for `follow`. */
+  get clock() {
+    const { seed, mode, round, startTick, timed, over } = this;
+    return { seed, mode, round, startTick, timed, over };
   }
 
   /** Seconds since the bay was made. Waves follow this clock. */
@@ -134,7 +153,10 @@ export class World {
 
   /** The team in front, or -1 for a draw. In a solo match every boat is its own team. */
   leader(): number {
-    if (this.mode === 'solo') return this.standings()[0]?.team ?? -1;
+    if (this.mode === 'solo') {
+      const [a, b] = this.standings();
+      return !a || (b && a.sinks === b.sinks && a.deaths === b.deaths) ? -1 : a.team;
+    }
     const lost = (team: number) => this.boats.reduce((n, b) => n + (b.team === team ? b.deaths : 0), 0);
     const ahead = Math.floor(this.teamScore[0]) - Math.floor(this.teamScore[1]) || lost(1) - lost(0);
     return ahead > 0 ? 0 : ahead < 0 ? 1 : -1;

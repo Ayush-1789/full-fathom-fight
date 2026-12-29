@@ -55,6 +55,8 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 | Barlow and Barlow Condensed (`@fontsource/barlow`, `@fontsource/barlow-condensed`) | All text | SIL OFL 1.1 |
 | three.js | 3D drawing | MIT |
 | lil-gui | Tuning panel | MIT |
+| PeerJS | Finding friends' devices | MIT |
+| qrcode-generator | QR code of an invitation | MIT |
 
 ## Made in code for this game
 

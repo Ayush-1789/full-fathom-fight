@@ -1,6 +1,11 @@
+import { networkInterfaces } from 'node:os';
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+/** This computer's address on the Wi-Fi, so an invitation made on localhost works on a phone. Only while developing. */
+const onWifi = () => Object.values(networkInterfaces()).flat().find((n) => n?.family === 'IPv4' && !n.internal && /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(n.address))?.address ?? '';
+
+export default defineConfig(({ command }) => ({
+  define: { __WIFI_ADDRESS__: JSON.stringify(command === 'serve' ? onWifi() : '') },
   base: './',
   build: { chunkSizeWarningLimit: 900 },
-});
+}));

@@ -9,7 +9,7 @@ export class Player implements Controller {
   /** The last throttle sent, for the engine sound. */
   throttle = 0;
 
-  constructor(readonly boatId: number, private readonly keyboard: Keyboard, private readonly touch: Touch) {}
+  constructor(public boatId: number, private readonly keyboard: Keyboard, private readonly touch: Touch) {}
 
   set enabled(on: boolean) {
     this.keyboard.enabled = this.touch.enabled = on;

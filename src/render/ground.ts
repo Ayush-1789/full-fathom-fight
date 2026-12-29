@@ -92,7 +92,9 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand; uniform float uTide, uNight, uSnow;
-        vec3 sides(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }`)
+        vec3 sides(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }
+        float th(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(th(i), th(i + vec2(1., 0.)), f.x), mix(th(i + vec2(0., 1.)), th(i + vec2(1., 1.)), f.x), f.y); }`)
       .replace('#include <map_fragment>', `
         vec3 wn = normalize(vWn);
         vec3 w = pow(abs(wn), vec3(5.)); w /= w.x + w.y + w.z;
@@ -113,15 +115,39 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
           ground = mix(mix(sand * vec3(.55, .62, .70), rock, smoothstep(.4, 1.5, vWp.y)), white, lies);
         }
         float wet = 1. - smoothstep(.45, 1.25, vWp.y + (sand.r - .4));
+        // The strip that falls dry at low tide: rippled sand, weed, stones and water left behind.
+        float bed = 1. - smoothstep(-.1, .7, vWp.y + (rock.r - .3) * 1.5), puddle = 0., relief = 0.;
+        if (bed > 0.) {
+          vec2 q = vWp.xz;
+          float broad = tn(q / 9.) * .65 + tn(q / 4.1 + 7.) * .35, mid = tn(q / 1.9 + 3.) * .6 + tn(q / .8) * .4;
+          float fine = clamp(dot(sand, vec3(1.3)), 0., 1.);
+          float ripple = sin(dot(q, vec2(2.1, 1.3)) + broad * 9. + mid * 1.6);
+          vec3 bare = mix(vec3(.205, .160, .100), vec3(.060, .050, .036), smoothstep(.30, .70, broad + (mid - .5) * .5));
+          bare *= (.62 + .8 * fine) * (1. + .16 * ripple);
+          // Weed hangs thickest along the old waterline and grows in patches further down.
+          float line = smoothstep(-.95, -.25, vWp.y) * smoothstep(.75, .1, vWp.y);
+          float weed = smoothstep(.56, .72, mid * .55 + broad * .45 + line * .24);
+          bare = mix(bare, mix(vec3(.008, .011, .004), vec3(.040, .044, .010), fine), weed * .92);
+          float stones = smoothstep(.56, .78, tn(q * 2.6 + 11.) * .35 + tn(q * 1.1) * .25 + tn(q / 6. + 5.) * .4) * (1. - weed);
+          bare = mix(bare, rock * .75, stones * .85);
+          puddle = smoothstep(.33, .27, broad * .75 + mid * .25) * smoothstep(.80, .93, wn.y) * (1. - weed) * smoothstep(uTide + .1, uTide + .5, vWp.y);
+          bare = mix(bare, vec3(.030, .036, .036), puddle * .8);
+          // It dries slowly from the top down.
+          bare *= mix(1.35, .8, smoothstep(1.5, .1, vWp.y - uTide));
+          if (uSnow > .5) bare = mix(vec3(dot(bare, vec3(.33))), bare, .45) * vec3(.82, .92, 1.02);
+          ground = mix(ground * mix(1., .46, wet), bare, bed);
+          relief = (ripple * .035 * (1. - weed) + weed * fine * .10 + stones * .06) * bed * (1. - puddle);
+        } else ground *= mix(1., .46, wet);
         // Water swallows the light, so the seabed gets darker with depth.
-        diffuseColor.rgb = ground * mix(1., .46, wet) * exp(min(vWp.y + .3 - uTide, 0.) * .55);`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.95, .55, wet);')
+        diffuseColor.rgb = ground * exp(min(vWp.y + .3 - uTide, 0.) * .55);`)
+      // Rough, because a smooth shore mirrors the sky at a low angle and looks like fog.
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(.95, .80, wet), .10, puddle);')
       .replace('#include <fog_fragment>', underwater('vWp'))
       .replace('#include <normal_fragment_maps>', `
         // Bumps taken from the brightness of the ground. They fade out before the
         // texture gets finer than the pixels, which would show as blocky speckle.
         float grain = length(fwidth(vWp));
-        float lum = dot(ground, vec3(.5)) * .55;
+        float lum = dot(ground, vec3(.5)) * .55 * (1. - puddle) + relief;
         vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
         vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
         float det = dot(dpx, r1);
@@ -204,6 +230,16 @@ export async function addRocks(group: THREE.Group, map: MapConfig, snow = false)
       const x = isle.x + Math.sin(a) * r, z = isle.z + Math.cos(a) * r;
       const s = 0.5 + random() * 0.7;
       put(random() < 0.65 ? 'rock_moss_set_01' : 'namaqualand_boulder_02', x, ground(x, z) - 0.42 * s, z, random() * 6.3, s);
+    }
+  }
+  // Stones on the ground that falls dry. At high tide they lie well under the boats.
+  const chance = seededRandom(11);
+  for (const isle of map.islands) {
+    if (isle.id.startsWith('glacier')) continue;
+    for (let i = 0; i < (isle.rx + isle.rz) * 0.4; i++) {
+      const a = chance() * 6.283, r = reach(isle, a, -0.9 - chance()), s = 0.3 + chance() ** 2 * 0.55;
+      const x = isle.x + Math.sin(a) * r, z = isle.z + Math.cos(a) * r;
+      if (r > 0) put(chance() < 0.5 ? 'rock_moss_set_01' : 'namaqualand_boulder_02', x, ground(x, z) - 0.35 * s, z, chance() * 6.3, s);
     }
   }
   for (const o of map.obstacles) {

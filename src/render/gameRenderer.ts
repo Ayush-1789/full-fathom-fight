@@ -8,6 +8,7 @@ import { CameraRig, type View } from './cameraRig';
 import { captainColor, colorOf } from '../ui/names';
 import type { Frame } from '../session/localSession';
 import { Arsenal } from './arsenal';
+import { AutoQuality } from './autoQuality';
 import { Effects } from './effects';
 import { FoamField } from './foamField';
 import { Finish } from './finish';
@@ -18,7 +19,9 @@ import { SupplyShip } from './supplyShip';
 import { FIELD_HALF, Water } from './water';
 import { Weather } from './weather';
 
-/** Quality steps, best first. The game moves down by itself if frames are slow. */
+export type Graphics = 'auto' | 'high' | 'medium' | 'low';
+
+/** Quality steps, best first. On automatic, the game moves between them by itself. */
 const QUALITY = [
   { name: 'high', ratio: 1.5, grid: 'high', particles: 1, rich: true },
   { name: 'medium', ratio: 1, grid: 'high', particles: 0.7, rich: true },
@@ -40,8 +43,10 @@ export class GameRenderer {
   readonly rig = new CameraRig();
   /** Hides the player's own outline, to judge a dive the way an enemy would. */
   enemyView = false;
-  quality = 0;
-  frameMs = 16;
+  private readonly auto: AutoQuality;
+  private graphics: Graphics = 'auto';
+  /** What was drawn last, to draw it again when the size changes behind the pause menu. */
+  private shown: [Frame, View] | null = null;
   /** The boat to look over the shoulder of in a replay. */
   killer = -1;
   private readonly renderer: THREE.WebGLRenderer;
@@ -59,14 +64,14 @@ export class GameRenderer {
   private readonly supply: SupplyShip;
   private readonly spot = new THREE.Vector3();
   private readonly effects: Effects;
-  private slowFor = 0;
   /** Shadows of fixed things are drawn once, and again when textures have arrived. */
   private shadowsDue = 0;
   /** When a sinking rig is gone and must lose its shadow. */
   private shadowsAt = Infinity;
 
-  constructor(container: HTMLElement, private readonly world: World, private readonly me = 0, phone = false) {
+  constructor(container: HTMLElement, private readonly world: World, private me = 0, phone = false) {
     this.levels = phone ? PHONE_QUALITY : QUALITY;
+    this.auto = new AutoQuality(this.levels.length - 1);
     this.foam = new FoamField(FIELD_HALF, phone ? 1024 : 2048);
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
@@ -85,7 +90,7 @@ export class GameRenderer {
 
     this.setPlace();
     this.applyQuality();
-    addEventListener('resize', () => this.applyQuality());
+    addEventListener('resize', () => { this.applyQuality(); this.redraw(); });
   }
 
   async load(): Promise<void> {
@@ -112,8 +117,29 @@ export class GameRenderer {
     this.shadowsDue = 2;
   }
 
+  get frameMs(): number {
+    return this.auto.frameMs;
+  }
+
+  get quality(): number {
+    return { auto: this.auto.level, high: 0, medium: 1, low: this.levels.length - 1 }[this.graphics];
+  }
+
   get qualityName(): string {
     return this.levels[this.quality]!.name;
+  }
+
+  /** The player's choice. Automatic follows the speed of the device. */
+  setGraphics(to: Graphics): void {
+    if (to === this.graphics) return;
+    this.graphics = to;
+    this.applyQuality();
+    this.redraw();
+  }
+
+  /** A new size empties the picture, and behind the pause menu nothing else would fill it. */
+  private redraw(): void {
+    if (this.shown) this.render(this.shown[0], 0.001, this.shown[1], 0);
   }
 
   private applyQuality(): void {
@@ -125,18 +151,6 @@ export class GameRenderer {
     this.effects.particles.density = q.particles;
     this.rig.camera.aspect = innerWidth / innerHeight;
     this.rig.camera.updateProjectionMatrix();
-  }
-
-  /** Steps quality down after 2.5 seconds below about 54 frames a second. */
-  private watchSpeed(dt: number): void {
-    this.frameMs += (dt * 1000 - this.frameMs) * 0.05;
-    this.slowFor = this.frameMs > 18.5 ? this.slowFor + dt : 0;
-    if (this.slowFor > 2.5 && this.quality < this.levels.length - 1) {
-      this.quality++;
-      this.slowFor = 0;
-      this.frameMs = 16;
-      this.applyQuality();
-    }
   }
 
   private view({ id, type }: BoatState): BoatView {
@@ -184,6 +198,14 @@ export class GameRenderer {
     if (own && e.type === 'respawn') this.rig.snap();
   }
 
+  /** Another boat is the player's now, as in a match on another device. */
+  setMe(id: number): void {
+    if (id === this.me) return;
+    this.me = id;
+    for (const v of this.boats.values()) this.scene.remove(v.group);
+    this.boats.clear();
+  }
+
   /** Call when a new fight starts. */
   reset(): void {
     this.effects.reset();
@@ -200,7 +222,8 @@ export class GameRenderer {
 
   /** `real` is the time since the last picture, when the frame itself runs slower. */
   render(frame: Frame, dt: number, view: View, real = dt): void {
-    this.watchSpeed(real);
+    if (real > 0 && this.auto.update(real) && this.graphics === 'auto') this.applyQuality();
+    this.shown = [frame, view];
     const { time } = frame;
     const b = frame.boats.find((o) => o.id === this.me)!;
     this.water.syncSea(this.world.config.sea);

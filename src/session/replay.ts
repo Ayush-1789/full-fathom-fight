@@ -21,7 +21,7 @@ export class Replay {
   }
 
   /** `length` is how long the replay may take. */
-  start(session: LocalSession, sunkAt: number, killer: number, length: number): void {
+  start(session: Pick<LocalSession, 'tape'>, sunkAt: number, killer: number, length: number): void {
     this.tape = session.tape.filter((t) => t.frame.time >= sunkAt - BEFORE - 0.1 && t.frame.time <= sunkAt + AFTER + 0.1);
     if (this.tape.length < 10) { this.stop(); return; }
     this.killer = killer;
