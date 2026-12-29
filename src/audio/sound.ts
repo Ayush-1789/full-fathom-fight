@@ -303,6 +303,11 @@ export class Sound {
       case 'ram': this.play('hullHit1', clamp(e.impact / 14, 0.3, 1.3), 0.7); break;
       case 'explode': this.play('boom', 1, 0.9); this.play('explosion1', 0.9, 0.85); this.play('splashBig', 0.8, 0.8); break;
       case 'sink':
+        if (e.cause === 'dam') {
+          this.play('splashBig', 1.3, 0.6); this.whoosh(1500, 90, 2.8, 1); this.tone(150, 32, 2.6, 0.5, 'sawtooth'); this.tone(70, 24, 1.3, 1, 'sine', 2.7);
+          if (e.by === me.id && !own) { this.place = null; this.tone(220, 440, 0.35, 0.22, 'sawtooth'); this.tone(330, 660, 0.45, 0.16, 'triangle', 0.1); }
+          break;
+        }
         this.play('boom', 1.2, 0.72); this.play('explosion1', 1, 0.65); this.play('wreckage', 0.8, 0.8);
         if (e.by === me.id && !own) { this.place = null; this.tone(220, 440, 0.35, 0.22, 'sawtooth'); this.tone(330, 660, 0.45, 0.16, 'triangle', 0.1); }
         break;
@@ -342,8 +347,12 @@ export class Sound {
       case 'shockwave': this.tone(90, 26, 0.7, 0.9, 'sine'); this.whoosh(2400, 120, 0.7, 1); this.play('boom', 0.7, 0.6); break;
       case 'mortarFire': this.play('cannon2', 0.9, 0.6); this.tone(100, 40, 0.25, 0.5, 'sine'); this.tone(1500, 420, 1.35, 0.05, 'sine', 0.15); break;
       case 'thrown': this.play('splashBig', 1.3, 0.7); break;
-      case 'seaWarning': this.horn(e.kind === 'wave' ? 98 : 82, 2); break;
-      case 'seaStart': this.whoosh(90, 400, 2.4, 0.8); break;
+      case 'seaWarning':
+        // Sirens on the dam wail up and down until the gates open.
+        if (e.kind === 'gates') { for (let i = 0; i < 4; i++) for (const [f, v] of [[1, 0.2], [1.5, 0.09]] as const) { this.tone(300 * f, 620 * f, 0.95, v, 'sawtooth', i * 1.8); this.tone(620 * f, 300 * f, 0.95, v, 'sawtooth', i * 1.8 + 0.88); } break; }
+        this.horn(e.kind === 'wave' ? 98 : 82, 2); break;
+      case 'seaStart': if (e.kind === 'gates') { this.play('wreckage', 1, 0.5); this.tone(58, 40, 2, 0.8, 'sawtooth'); } this.whoosh(90, 400, 2.4, 0.8); break;
+      case 'seaEnd': if (e.kind === 'gates') { this.play('wreckage', 0.8, 0.45); this.horn(110, 1); } break;
       case 'tideFalling': this.horn(131, 1); break;
       case 'streak':
         if (!own) break;

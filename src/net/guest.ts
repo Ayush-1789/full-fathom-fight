@@ -258,6 +258,7 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
     const right = this.sea.time - STEP + this.leftover, off = right - this.ownTime;
     this.ownTime = Math.abs(off) > 0.5 ? right : this.ownTime + off * (1 - Math.exp(-dt * 5));
     this.delay += (clamp(STEP * 1.5 + this.uneven, 0.05, 0.3) - this.delay) * (1 - Math.exp(-dt * 2));
+    w.syncDam();
     for (const m of w.mines) m.age += dt;
     for (const f of w.fires) f.left -= dt;
     for (const c of w.crates) if (c.left !== undefined) c.left -= dt;

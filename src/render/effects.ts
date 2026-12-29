@@ -399,6 +399,12 @@ export class Effects {
         this.foam.stamp(x, z, 6, 0.95);
         break;
       case 'sink':
+        if (e.cause === 'dam') {
+          // No blast: a last splash on the edge, and spray that goes down with the boat.
+          this.burst(x, z, 1.4, 6, 9);
+          for (let i = 0; i < 40; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(3), y: y + Math.random() * 2, z: z + rnd(1), vx: rnd(2.5), vy: 3 + Math.random() * 3, vz: 7 + Math.random() * 7, size: 0.5 + Math.random() * 0.7, grow: 1.6, life: 2.6, color: GREY, alpha: 0.45, gravity: 14, drag: 0.05 });
+          break;
+        }
         this.explosion(x, y + 0.4, z, 1.9);
         this.burst(x, z, 1.6, 7, 11);
         this.addRing(x, z, 1.5, 13, 0.9);
@@ -487,7 +493,7 @@ export class Effects {
       trail.spray += dt * 60 * detail;
       while (trail.spray >= 1) {
         trail.spray -= 1;
-        if (b.sunk) this.burn(b, 1);
+        if (b.sunk) { if (!this.world.overDam(b.z)) this.burn(b, 1); }
         else this.sprayTick(b, fwd, sin, cos, detail);
       }
     }

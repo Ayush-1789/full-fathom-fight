@@ -1,7 +1,9 @@
+import { makeDam, makeForest, makeTunnels, makeVillage, type DamView } from './dam';
+import { waterDepth } from '../core/terrain';
 import * as THREE from 'three';
 import type { Piece } from '../core/scenery';
 import { clamp, wrap } from '../core/math';
-import type { GameEvent, MapConfig, ObstacleConfig } from '../core/types';
+import type { DamConfig, GameEvent, MapConfig, ObstacleConfig } from '../core/types';
 import type { World } from '../core/world';
 import { makeBeam, makeFort, makeFortGun, makeFreighter, makeLighthouse, makeMast } from './buildings';
 import { addRocks, groundHeight, makeTerrain, model } from './ground';
@@ -11,7 +13,7 @@ import { makeBarge, makeBridge, makeRig, makeTanks } from './oil';
 import { makeContainer, makePierHalf } from './scrap';
 
 /** `ease` is how much it follows the waves. Something aground does not follow the tide either. */
-interface Floater { object: THREE.Object3D; x: number; z: number; y: number; ease: number; heading: number; pitch: number; roll: number }
+interface Floater { object: THREE.Object3D; x: number; z: number; y: number; ease: number; heading: number; pitch: number; roll: number; buoy?: boolean }
 
 /** The picture of something that can break. `ease` and `y` are as for a floater. */
 export interface PieceView {
@@ -34,6 +36,7 @@ export class Bay {
   private readonly guns: { turret: THREE.Group; barrel: THREE.Group; kick: number; heading: number }[] = [];
   /** The point the fort fired at last. */
   private shotAt: { x: number; z: number; time: number } | null = null;
+  private dam: DamView | null = null;
   private readonly beacons = glow('#ff2a1a', 6);
   readonly ready: Promise<unknown>;
 
@@ -43,6 +46,7 @@ export class Bay {
     if (map.id === 'harbour') this.harbour();
     if (map.id === 'ice') this.ice();
     if (map.id === 'oil') this.oil();
+    if (map.dam) this.lake(map.dam);
     for (const o of map.obstacles) if (o.breaks) this.piece(o);
     this.ready = Promise.all([addRocks(this.group, map, snow), this.addBuoys()]);
   }
@@ -101,6 +105,14 @@ export class Bay {
     for (const o of this.map.obstacles) if (o.kind === 'box' && o.id === 'ship') this.float(makeFreighter('tanker'), o.x, o.z, -1.2, 0.12, o.rot, 0, 0);
   }
 
+  private lake(dam: DamConfig): void {
+    this.dam = makeDam(dam);
+    this.group.add(this.dam.group, makeVillage(this.map), makeTunnels(this.map), makeForest(this.map));
+    const { x, z, height } = this.map.lamp;
+    this.beam = makeBeam(0);
+    this.stand(this.beam, x, height, z);
+  }
+
   private piece(o: ObstacleConfig): void {
     const { obstacles } = this.map;
     if (o.kind === 'box' && o.breaks === 'pier') {
@@ -126,16 +138,20 @@ export class Bay {
     const m = await model('ocean_buoy');
     if (!m) return;
     const lamp = new THREE.SphereGeometry(0.1, 8, 6);
-    const count = 22, { radius } = this.map;
+    const count = 22, { radius, dam } = this.map;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
+      // On the lake they mark the line in front of the gates.
+      const at = dam ? { x: (i - 10.5) * 13, z: dam.z - 27 } : { x: Math.sin(a) * (radius + 6), z: Math.cos(a) * (radius + 6) };
+      if (dam && waterDepth(this.map, at.x, at.z) < 5) continue;
       const buoy = new THREE.Group();
       const body = new THREE.Mesh(m.geometry, m.material);
       const light = new THREE.Mesh(lamp, this.beacons);
       light.position.y = 1.82;
       buoy.add(body, light);
       buoy.scale.setScalar(2);
-      this.float(buoy, Math.sin(a) * (radius + 6), Math.cos(a) * (radius + 6), -0.1, 1, a, 0, 0);
+      const mark = this.float(buoy, at.x, at.z, -0.1, 1, a, 0, 0);
+      mark.buoy = true;
     }
   }
 
@@ -176,7 +192,7 @@ export class Bay {
     this.beacons.emissiveIntensity = Math.sin(time * 2.6) > 0.55 ? 14 : 0.6;
     for (const f of this.floaters) {
       // A buoy right in front of the camera would hide the boat.
-      if (Math.hypot(f.x, f.z) > this.map.radius) f.object.visible = Math.hypot(f.x - eye.x, f.z - eye.z) > 13;
+      if (f.buoy) f.object.visible = Math.hypot(f.x - eye.x, f.z - eye.z) > 13;
       const h = this.world.seaHeightAt(f.x, f.z, time);
       const e = 1.5;
       const sx = (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;
@@ -193,5 +209,6 @@ export class Bay {
       if (mine.float) Object.assign(mine.float, { y: mine.view.y, ease: mine.view.ease, x: mine.view.x ?? mine.float.x, z: mine.view.z ?? mine.float.z });
     }
     this.aimGuns(time, dt);
+    this.dam?.update(this.world.sea(time), time, dt);
   }
 }

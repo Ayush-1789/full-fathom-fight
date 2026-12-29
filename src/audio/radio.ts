@@ -62,7 +62,8 @@ export class Radio {
     const gap = Math.hypot(e.x - me.x, e.z - me.z), foe = this.world.boats.some((b) => b.id === e.boat && b.team !== me.team);
     const either = (a: Line, b: Line) => (Math.random() < 0.5 ? a : b);
     switch (e.type) {
-      case 'seaWarning': this.call(e.kind === 'wave' ? 'crew.wave' : 'crew.whirlpool', 5); break;
+      case 'seaWarning': this.call(e.kind === 'gates' ? 'crew.gates' : e.kind === 'wave' ? 'crew.wave' : 'crew.whirlpool', 5); break;
+      case 'seaEnd': if (e.kind === 'gates') this.call('crew.village', 4); break;
       case 'tideFalling': this.call('crew.tide', 4); break;
       case 'rush': this.call('crew.rush', 5); break;
       case 'supplyComes': this.call('crew.supply', 4); break;
@@ -86,7 +87,7 @@ export class Radio {
           const line = e.by >= 0 && e.by !== this.me ? this.captain(e.by, 'taunt') : null;
           if (line) this.later(0.9, line, 5);
         } else if (e.by === this.me) {
-          const line = this.captain(e.boat, 'sunk');
+          const line = e.cause === 'dam' ? 'crew.over' : this.captain(e.boat, 'sunk');
           if (line && Math.random() < 0.5) this.later(0.4, line, 3);
           else if (Math.random() < 0.6) this.later(0.4, either('crew.hit', 'crew.hit2'), 2, 8);
         }

@@ -21,7 +21,7 @@ export function setOwnLook(look: string): void { ownLook = look; }
 /** How a boat looks, as in data/looks.ts. Empty for computer captains. */
 export const lookOf = (id: number): string => (people.size ? looks.get(id) ?? '' : id === 0 ? ownLook : '');
 
-export const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage', ice: 'ramming ice', icefall: 'falling ice' };
+export const CAUSES: Record<Cause, string> = { cannon: 'cannon', ram: 'ramming', surfacing: 'surfacing', torpedo: 'torpedo', mine: 'mine', harpoon: 'harpoon', shockwave: 'shockwave', mortar: 'mortar', whirlpool: 'whirlpool', wave: 'giant wave', blast: 'explosion', fire: 'burning oil', gun: 'fort guns', rocket: 'rockets', wreck: 'falling wreckage', ice: 'ramming ice', icefall: 'falling ice', dam: 'the dam' };
 
 /** Whether a bot captain drives this boat, with its own voice and habits. */
 export const isCaptain = (id: number) => id > 0 && id < ROSTER.length && !people.has(id);

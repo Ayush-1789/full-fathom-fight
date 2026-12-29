@@ -11,6 +11,7 @@ import { Keyboard } from './controllers/keyboard';
 import { Player } from './controllers/player';
 import { Touch } from './controllers/touch';
 import { STREAK } from './core/combat';
+import { nearestGate } from './core/match';
 import { World } from './core/world';
 import { loadBotSettings, loadGameConfig, MAPS, ROSTER } from './data';
 import { GameRenderer, type Graphics } from './render/gameRenderer';
@@ -20,6 +21,7 @@ import type { Host } from './net/host';
 import { dialServer, hasServer } from './net/server';
 import type { Rules } from './net/wire';
 import { Career } from './session/career';
+import { keepOffline } from './session/offline';
 import { LocalSession } from './session/localSession';
 import { Replay } from './session/replay';
 import { Skirmish } from './session/skirmish';
@@ -570,9 +572,11 @@ function holdToRestart(dt: number): void {
   begin(tutorial ? 'tutorial' : 'fight');
 }
 
-/** How close the whirlpool or the giant wave is, for its sound. */
+/** How close the whirlpool, the giant wave or an open gate is, for its sound. */
 function roar(b: { x: number; z: number }, time: number): number {
   const s = world.sea(time);
+  const { dam } = world.config.map;
+  if (dam) return s.gates * Math.max(0.12, 1 - Math.hypot(b.x - nearestGate(dam, b.x), b.z - dam.z) / 130);
   if (s.whirl > 0) return s.whirl * Math.max(0, 1 - Math.hypot(b.x - s.whirlX, b.z - s.whirlZ) / 110);
   return s.giant * Math.max(0, 1 - Math.abs(b.x * s.dirX + b.z * s.dirZ - s.front) / 90);
 }
@@ -623,7 +627,7 @@ function frame(now: number): void {
   if (match && !match.ready) return;
   const view = (match ?? session).frame();
   const boat = view.boats.find((b) => b.id === me)!;
-  if (mode === 'playing' && !tutorial) for (const e of events) if (e.type === 'sink' && e.boat === me) sunkAt = { time: world.time, by: e.by };
+  if (mode === 'playing' && !tutorial) for (const e of events) if (e.type === 'sink' && e.boat === me && e.cause !== 'dam') sunkAt = { time: world.time, by: e.by };
   if (!menu) runReplay(boat);
   const film = document.body.classList.contains('replay') && replay.running ? replay.next(dt) : null;
   for (const e of film?.events ?? []) {
@@ -683,6 +687,7 @@ void sound.preload().catch(() => { /* Tried again when a match starts. */ });
 void renderer.load().finally(() => {
   setMode(online.invited() ? 'friends' : 'title');
   requestAnimationFrame(frame);
+  void keepOffline();
 });
 
 // Lets tests and the browser console look at the running game.

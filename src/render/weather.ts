@@ -9,6 +9,7 @@ const DAY: Record<string, Look> = {
   harbour: { sun: '#ffb679', sunPower: 4.2, sky: 1, fog: '#8c93a3', fogAmount: 0.0011, haze: 900, tint: [1, 1, 1, 0] },
   ice: { sun: '#ffd9b8', sunPower: 3.6, sky: 1.1, fog: '#9fb0c4', fogAmount: 0.0018, haze: 620, tint: [0.9, 1.03, 1.2, 0.62] },
   oil: { sun: '#ff9f55', sunPower: 4.4, sky: 0.85, fog: '#a08468', fogAmount: 0.0022, haze: 520, tint: [1.16, 0.93, 0.7, 0.66] },
+  dam: { sun: '#ffdcb4', sunPower: 4, sky: 1.05, fog: '#93a7bb', fogAmount: 0.00085, haze: 1300, tint: [0.94, 1.02, 1.1, 0.4] },
 };
 const STORM: Look = { sun: '#8fa8d8', sunPower: 0.32, sky: 0.17, fog: '#05080d', fogAmount: 0.0034, haze: 330, tint: [1, 1, 1, 0] };
 const DROPS = 1500, BOX = 34;

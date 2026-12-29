@@ -3,10 +3,12 @@ import { hitsObstacle } from '../src/core/collide';
 import { aimTall } from '../src/core/combat';
 import { ignite } from '../src/core/oil';
 import { damagePieces } from '../src/core/scenery';
+import { lowest } from '../src/core/match';
 import { waterDepth } from '../src/core/terrain';
 import { IDLE_INPUT, type BoatInput, type GameEvent } from '../src/core/types';
 import { STEP, World } from '../src/core/world';
-import { loadGameConfig, MAPS, type MapId } from '../src/data';
+import { BotController } from '../src/controllers/bot';
+import { loadBotSettings, loadGameConfig, MAPS, type MapId } from '../src/data';
 
 const IDS = Object.keys(MAPS) as MapId[];
 const start = (id: MapId, weather: 'day' | 'storm' = 'day') => {
@@ -27,7 +29,7 @@ describe.each(IDS)('map %s', (id) => {
     const w = start(id), { map, dive } = w.config;
     expect(map.crates).toHaveLength(12);
     expect(map.spawns.length).toBeGreaterThanOrEqual(8);
-    const low = w.config.match.tide.drop;
+    const low = -lowest(w.config.match, map);
     for (const p of map.spawns) {
       expect(waterDepth(map, p.x, p.z), JSON.stringify(p)).toBeGreaterThan(dive.minDepth);
       expect(hitsObstacle(map, p.x, p.z, 8, 'boats'), JSON.stringify(p)).toBe(false);
@@ -40,7 +42,7 @@ describe.each(IDS)('map %s', (id) => {
   });
 
   it('has an open whirlpool and three zones boats can sit in', () => {
-    const w = start(id), { map } = w.config, low = w.config.match.tide.drop;
+    const w = start(id), { map } = w.config, low = -lowest(w.config.match, map);
     expect(waterDepth(map, map.whirlpool.x, map.whirlpool.z) - low).toBeGreaterThan(5);
     for (const o of map.obstacles) expect(Math.hypot(o.x - map.whirlpool.x, o.z - map.whirlpool.z), o.id).toBeGreaterThan(24);
     expect(map.zones).toHaveLength(3);
@@ -56,7 +58,7 @@ describe.each(IDS)('map %s', (id) => {
   });
 
   it('leaves room to sail: every crate can be reached from every spawn without touching ice', () => {
-    const w = start(id), { map } = w.config, low = w.config.match.tide.drop, step = 2, n = Math.ceil((map.radius * 2) / step) + 1;
+    const w = start(id), { map } = w.config, low = -lowest(w.config.match, map), step = 2, n = Math.ceil((map.radius * 2) / step) + 1;
     const cell = (p: { x: number; z: number }) => Math.round((p.z + map.radius) / step) * n + Math.round((p.x + map.radius) / step);
     const open = Array.from({ length: n * n }, (_, i) => {
       const x = (i % n) * step - map.radius, z = Math.floor(i / n) * step - map.radius;
@@ -72,7 +74,7 @@ describe.each(IDS)('map %s', (id) => {
 
 it('no two maps have the same shape', () => {
   const land = (id: MapId, x: number, z: number) => waterDepth(MAPS[id], x, z) < 1;
-  for (const [a, b] of [['harbour', 'ice'], ['harbour', 'oil'], ['ice', 'oil']] as const) {
+  for (const [a, b] of [['harbour', 'ice'], ['harbour', 'oil'], ['ice', 'oil'], ['harbour', 'dam'], ['ice', 'dam'], ['oil', 'dam']] as const) {
     let both = 0, either = 0;
     for (let x = -160; x <= 160; x += 4) for (let z = -160; z <= 160; z += 4) {
       const p = land(a, x, z), q = land(b, x, z);
@@ -387,4 +389,91 @@ describe('the night storm', () => {
     w.setPlace(MAPS.harbour, 'day');
     expect(w.dark(from, b, 0)).toBe(false);
   });
+});
+
+describe('the dam', () => {
+  const at = (w: World, seconds: number) => { w.tick += Math.round((seconds - w.matchTime) / STEP); w.syncDam(); };
+  const boat = (w: World, id: number, x: number, z: number, heading = 0, type: 'light' | 'balanced' | 'heavy' = 'balanced') => Object.assign(w.addBoat(id, type, { x, z, heading }), { safeFor: 0 });
+  const { opens, warn, z: wall, drops } = MAPS.dam.dam!;
+
+  it('is closed at first, warns before it opens, and closes again', () => {
+    const w = start('dam'), b = boat(w, 0, 0, wall - 12);
+    run(w, 3, { 0: { throttle: 1 } });
+    expect(b.sunk).toBe(false);
+    expect(b.z).toBeLessThan(wall);
+    w.removeBoat(0);
+    const events = run(w, 150).filter((e) => e.type.startsWith('sea')).map((e) => e.type);
+    expect(events).toEqual(['seaWarning', 'seaStart', 'seaEnd', 'seaWarning', 'seaStart', 'seaEnd']);
+    expect(w.sea().level).toBeCloseTo(-drops[0]! - drops[1]!);
+    expect(hitsObstacle(w.config.map, 0, wall + 3, 0, 'boats')).toBe(true);
+  });
+
+  it('takes boats, divers and shields over the edge, and the last one who hit them gets the sink', () => {
+    const w = start('dam');
+    at(w, opens[0]![0] + 5);
+    const pushed = boat(w, 0, 0, wall - 14), diver = boat(w, 1, 42, wall - 14), safe = boat(w, 2, -42, wall - 14), hunter = boat(w, 3, 0, -100);
+    Object.assign(pushed, { lastHitBy: 3, lastHitAge: 0 });
+    diver.divePhase = 'under';
+    safe.shield = 30;
+    const sinks = run(w, 7, { 1: { dive: true } }).filter((e) => e.type === 'sink');
+    expect(sinks.map((e) => e.boat).sort()).toEqual([0, 1, 2]);
+    expect(sinks.every((e) => e.type === 'sink' && e.cause === 'dam')).toBe(true);
+    expect(hunter.sinks).toBe(1);
+  });
+
+  it('is fair: from the moment of the siren everybody can get away, and later full speed is enough from 22 m, or a boost from anywhere', () => {
+    for (const type of ['light', 'balanced', 'heavy'] as const) for (const x of [-42, 0, 21, 42]) {
+      // Right at the wall, facing it, when the siren sounds. It takes two seconds to react. Then the
+      // boat backs away, straight or while turning round. Steering works the other way in reverse.
+      for (const how of ['straight', 'turning']) {
+        const w = start('dam');
+        at(w, opens[0]![0] - warn);
+        const b = boat(w, 0, x, wall - 6, 0, type);
+        run(w, 2);
+        for (let i = 0; i < 26 / STEP; i++) {
+          const turn = Math.atan2(Math.sin(Math.PI - b.heading), Math.cos(Math.PI - b.heading)), back = how === 'straight' || Math.abs(turn) > 1.6;
+          const steer = how === 'straight' ? 0 : back ? -Math.sign(turn) : Math.max(-1, Math.min(1, turn * 2));
+          w.step(new Map([[0, { ...IDLE_INPUT, throttle: back ? -1 : 1, steer }]]));
+        }
+        expect([type, x, how, b.deaths]).toEqual([type, x, how, 0]);
+      }
+      const late = start('dam');
+      at(late, opens[0]![0] + 5);
+      const c = boat(late, 0, x, wall - 22, Math.PI, type);
+      run(late, 16, { 0: { throttle: 1 } });
+      expect([type, x, 'late', c.deaths]).toEqual([type, x, 'late', 0]);
+      expect(late.boats[0]!.z).toBeLessThan(wall - 40);
+      // The small boost, from right in front of the open gate.
+      const last = start('dam');
+      at(last, opens[0]![0] + 5);
+      const d = Object.assign(boat(last, 0, x, wall - 9, Math.PI, type), { boostTime: 0.9, boostPower: last.config.handling.boostSmall });
+      run(last, 3, { 0: { throttle: 1 } });
+      expect([type, x, 'boost', d.deaths]).toEqual([type, x, 'boost', 0]);
+    }
+  });
+
+  it('brings the village up out of the lake, a part each time', () => {
+    const w = start('dam'), { obstacles } = MAPS.dam, blocked = () => obstacles.filter((o) => o.top !== undefined && hitsObstacle(w.config.map, o.x, o.z, 0, 'boats')).length;
+    const drowned = obstacles.filter((o) => o.top !== undefined).length;
+    expect(blocked()).toBe(0);
+    at(w, opens[0]![1] + 2);
+    const some = blocked();
+    expect(some).toBeGreaterThan(1);
+    expect(some).toBeLessThan(drowned);
+    at(w, opens[1]![1] + 2);
+    expect(blocked()).toBe(drowned);
+    w.startMatch();
+    expect(blocked()).toBe(0);
+  });
+
+  it('is respected by captains, who fight a whole match and seldom go over without a push', () => {
+    const w = new World(loadGameConfig(), 8);
+    w.setPlace(MAPS.dam, 'day');
+    w.startMatch();
+    const bots = MAPS.dam.spawns.slice(0, 8).map((s, i) => { w.addBoat(i, 'balanced', { ...s, heading: Math.atan2(-s.x, -s.z) }); return new BotController(i, w, loadBotSettings(), 'chaser', 8); });
+    const sinks: GameEvent[] = [];
+    while (!w.over) sinks.push(...w.step(new Map(bots.map((b) => [b.boatId, b.read()]))).filter((e) => e.type === 'sink'));
+    expect(sinks.length).toBeGreaterThan(8);
+    expect(sinks.filter((e) => e.type === 'sink' && e.cause === 'dam' && e.by < 0).length).toBeLessThan(4);
+  }, 40000);
 });

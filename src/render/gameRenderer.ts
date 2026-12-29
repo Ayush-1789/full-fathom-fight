@@ -14,7 +14,7 @@ import { Effects } from './effects';
 import { FoamField } from './foamField';
 import { Finish } from './finish';
 import { Bay } from './bay';
-import { focus } from './materials';
+import { dry, focus } from './materials';
 import { loadSky, makeHills, skyTime } from './sky';
 import { SupplyShip } from './supplyShip';
 import { OilFilm } from './oilFilm';
@@ -126,6 +126,7 @@ export class GameRenderer {
     for (const b of this.bays.values()) b.group.visible = b === bay;
     this.bay = bay;
     this.water.setMap(map);
+    dry.value = map.dam ? map.dam.z + 3 : 1e6;
     this.weather.set();
     this.shadowsDue = 2;
   }

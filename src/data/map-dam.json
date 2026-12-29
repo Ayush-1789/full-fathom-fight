@@ -1,0 +1,59 @@
+{
+  "id": "dam",
+  "name": "The Dam",
+  "radius": 188,
+  "boundaryPush": 12,
+  "deepDepth": 16,
+  "waves": 0.78,
+  "lamp": { "x": 21, "z": 134, "height": 21 },
+  "spawn": { "x": 0, "z": -140, "heading": 0 },
+  "whirlpool": { "x": 14, "z": 4 },
+  "basin": { "shore": [[-172, 0], [-160, 52], [-135, 96], [-95, 128], [-45, 146], [10, 144], [55, 122], [92, 96], [118, 84], [240, 100]], "bend": 9, "shelf": 24, "rise": 0.62 },
+  "dam": {
+    "z": 128, "half": 12, "gates": [-42, 0, 42],
+    "opens": [[46, 74], [112, 140]], "warn": 8, "ramp": 3, "drops": [1.5, 2.1],
+    "reach": 78, "pull": 36, "boostGrip": 0.3, "dip": 1.7
+  },
+  "spawns": [
+    { "x": 0, "z": -140 }, { "x": 62, "z": -112 }, { "x": 116, "z": -62 }, { "x": 122, "z": 8 },
+    { "x": 34, "z": 58 }, { "x": -36, "z": 58 }, { "x": -122, "z": 14 }, { "x": -118, "z": -68 },
+    { "x": -58, "z": -114 }
+  ],
+  "crates": [
+    { "x": 14, "z": 4 }, { "x": 0, "z": 100 }, { "x": -88, "z": 48 }, { "x": 92, "z": 58 },
+    { "x": -8, "z": -66 }, { "x": 92, "z": -88 }, { "x": -96, "z": -96 }, { "x": 104, "z": -26 },
+    { "x": -112, "z": -28 }, { "x": 30, "z": -128 }, { "x": 48, "z": 28 }, { "x": -36, "z": 28 }
+  ],
+  "zones": [
+    { "id": "gates", "name": "Gates", "x": 0, "z": 84, "radius": 17 },
+    { "id": "village", "name": "Village", "x": -58, "z": -52, "radius": 17 },
+    { "id": "cove", "name": "Pine cove", "x": 88, "z": -58, "radius": 17 }
+  ],
+  "route": [[-156, -84.5], [-120, -88], [-70, -96], [-20, -98], [30, -86], [66, -74], [96, -46], [130, -34], [152, -32]],
+  "islands": [
+    { "id": "village", "x": -66, "z": -16, "rx": 34, "rz": 26, "rot": 0.1, "wobble": 0.06, "shelf": 16, "top": -5.4 },
+    { "id": "pines", "x": 58, "z": -34, "rx": 21, "rz": 13, "rot": 0.7, "wobble": 0.12, "shelf": 15, "top": 8 },
+    { "id": "skerry", "x": 26, "z": -100, "rx": 9, "rz": 6, "rot": 0.3, "wobble": 0.12, "shelf": 13, "top": 4 },
+    { "id": "keeperA", "x": -21, "z": 94, "rx": 6, "rz": 10, "rot": 0, "wobble": 0.1, "shelf": 12, "top": 5 },
+    { "id": "keeperB", "x": 74, "z": 88, "rx": 8, "rz": 11, "rot": -0.4, "wobble": 0.1, "shelf": 12, "top": 6 }
+  ],
+  "obstacles": [
+    { "id": "wallA", "kind": "box", "x": -72, "z": 131, "hx": 18, "hz": 3, "rot": 0, "diveUnder": false },
+    { "id": "wallB", "kind": "box", "x": -21, "z": 131, "hx": 9, "hz": 3, "rot": 0, "diveUnder": false },
+    { "id": "wallC", "kind": "box", "x": 21, "z": 131, "hx": 9, "hz": 3, "rot": 0, "diveUnder": false },
+    { "id": "wallD", "kind": "box", "x": 72, "z": 131, "hx": 18, "hz": 3, "rot": 0, "diveUnder": false },
+    { "id": "gate1", "kind": "box", "x": -42, "z": 131, "hx": 12, "hz": 3, "rot": 0, "diveUnder": false, "gate": true },
+    { "id": "gate2", "kind": "box", "x": 0, "z": 131, "hx": 12, "hz": 3, "rot": 0, "diveUnder": false, "gate": true },
+    { "id": "gate3", "kind": "box", "x": 42, "z": 131, "hx": 12, "hz": 3, "rot": 0, "diveUnder": false, "gate": true },
+    { "id": "tunnelW", "kind": "box", "x": -139.2, "z": -85.6, "hx": 10, "hz": 13, "rot": 1.697, "diveUnder": false },
+    { "id": "tunnelE", "kind": "box", "x": 134.2, "z": -32.7, "hx": 10, "hz": 13, "rot": -1.829, "diveUnder": false },
+    { "id": "tower", "kind": "circle", "x": -66, "z": -10, "r": 3.6, "diveUnder": false },
+    { "id": "nave", "kind": "box", "x": -66, "z": -21.5, "hx": 4.4, "hz": 8, "rot": 0, "diveUnder": false, "top": -0.7 },
+    { "id": "houseA", "kind": "box", "x": -88, "z": -8, "hx": 4.2, "hz": 6, "rot": 0.5, "diveUnder": false, "top": -0.9 },
+    { "id": "houseB", "kind": "box", "x": -46, "z": -4, "hx": 4, "hz": 5.6, "rot": -0.4, "diveUnder": false, "top": -0.9 },
+    { "id": "houseC", "kind": "box", "x": -84, "z": -30, "hx": 4.2, "hz": 5.4, "rot": 1.2, "diveUnder": false, "top": -2.5 },
+    { "id": "houseD", "kind": "box", "x": -48, "z": -28, "hx": 4, "hz": 5.6, "rot": 0.3, "diveUnder": false, "top": -2.5 },
+    { "id": "houseE", "kind": "box", "x": -72, "z": 10, "hx": 4.2, "hz": 5.6, "rot": 1.45, "diveUnder": false, "top": -2.5 },
+    { "id": "bridge", "kind": "box", "x": -26, "z": -14, "hx": 2.6, "hz": 13, "rot": 1.35, "diveUnder": true, "top": -1 }
+  ]
+}

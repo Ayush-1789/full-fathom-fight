@@ -88,6 +88,10 @@ In both ways:
 - Page and server must have the same game numbers, so publish both after a change.
 - Settings: `PORT`, `MAX_ROOMS` (6), `PAGES` (web pages that may use it, with commas; all when empty) and `COMPRESS=0` to turn compression off.
 
+## Playing without internet
+
+After the first visit the published page keeps the whole game (about 8 MB) on the device. It then starts faster and also works offline, except for playing with friends. At every start it asks for the newest page first, and gets only the files that changed. The kept copy is used when there is no internet, or when the answer takes longer than 3 seconds. `offline/sw.js` does this, and `npm run build` writes the list of files. It is off during development.
+
 ## The maps
 
 Each map can be played by day or in a night storm.
@@ -97,6 +101,7 @@ Each map can be played by day or in a night storm.
 | Harbour | Stay in the ring by the fort for 3 seconds and its guns fire along with yours for 25 seconds. The pier falls when its legs are shot away, and hits divers below too. Hits on the freighter knock containers overboard, which float in the way for a while |
 | Ice bay | The widest map: open sea below a glacier, with a field of icebergs. Two cannon hits, from up to 90 m away, bring down the top of an iceberg or a piece of the glacier. It crushes what is below, divers too, and its wave throws every boat nearby. Ram a floe at 21 knots or more and it breaks, but that costs some hull, least for the heavy boat. Floes freeze over again after 40 seconds |
 | Oil field | A ring of water around two tank islands, with a canal between them. One hit makes a fuel barge leak oil towards the next rig or barge. Any shot or blast lights it, and the flames run along it, block the way for 20 seconds and set off what is at the end. Three cannon hits from up to 90 m away also set off a rig: it sounds an alarm, explodes and stays as a wreck for the rest of the match. Divers are safe below the flames |
+| The Dam | A mountain lake that ends at a concrete wall. Twice in a match sirens sound for 8 seconds, then the gates open for 28 seconds and the current pulls boats towards the edge. Going over sinks any boat, even with full health or a shield, and whoever hit it last gets the sink. Reversing at the siren always gets away, and so does a boost later on. Each time the lake drops, and more of a drowned village comes up: new cover, and new walls in the way. There is no tide, whirlpool or giant wave here |
 
 In a **night storm** the waves are higher, and boats more than 62 m away are hidden in the dark. Firing gives a boat away. So does the turning searchlight, which shows even divers.
 
@@ -145,6 +150,7 @@ These are the standard keys. **Controls** on the title or pause screen changes t
 | `src/controllers` | Keyboard, mouse, touch and the bots. All of them only send boat inputs |
 | `src/render` | Three.js drawing. Reads the core and never changes it |
 | `src/ui`, `src/audio` | Menus, HUD, vibration, tuning panel, sound and music |
+| `offline` | Keeps the published game on the device, and the build step for it |
 | `tests` | Tests for combat, matches, breakable scenery, the supply ship, teams, the replay, playing with friends, sea events, bots, controls, the tutorial, diving, driving and the code rules |
 
 The wave formula exists twice: `src/core/waves.ts` for the rules and `src/render/water.ts` for the picture. The whirlpool and giant wave do too, in `src/core/match.ts`. Change both together.

@@ -23,6 +23,7 @@ export const PLACES: Record<MapId, { name: string; line: string }> = {
   harbour: { name: 'Harbour', line: 'Take the fort guns. Bring down the pier.' },
   ice: { name: 'Ice bay', line: 'Shoot the tall ice so it falls on them. Ramming floes costs hull.' },
   oil: { name: 'Oil field', line: 'Fight around the tank islands. Shoot barges and rigs, then get clear.' },
+  dam: { name: 'The Dam', line: 'When the sirens sound, the gates open. Ram enemies over the edge, and stay clear yourself.' },
 };
 export const WEATHERS: Record<Weather, { name: string; line: string }> = {
   day: { name: 'Day', line: '' },

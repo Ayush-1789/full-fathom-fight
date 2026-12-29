@@ -128,7 +128,7 @@ describe('the supply ship', () => {
     const w = start(id, 4);
     boat(w, 0, 0, -118).safeFor = 999;
     const events: GameEvent[] = [];
-    let nearest = 999, sailed = 0;
+    let nearest = 999, sailed = 0, inTunnel = 0;
     for (let i = 0; i < 175 / STEP; i++) {
       events.push(...w.step(new Map()));
       const s = w.supply;
@@ -138,6 +138,8 @@ describe('the supply ship', () => {
       if (Math.hypot(s.x, s.z) > MAPS[id].radius + 5) continue;
       for (const k of [-1, 0, 1]) {
         const x = s.x + Math.sin(s.heading) * 13 * k, z = s.z + Math.cos(s.heading) * 13 * k;
+        // At the dam it comes out of a tunnel and leaves through another.
+        if (MAPS[id].obstacles.some((o) => o.id.startsWith('tunnel') && hitsObstacle({ ...MAPS[id], obstacles: [o] }, x, z, 15, 'boats'))) { inTunnel++; continue; }
         expect(waterDepth(MAPS[id], x, z) - 2.3, `${id} ${x.toFixed(0)} ${z.toFixed(0)}`).toBeGreaterThan(1.5);
         for (const o of w.config.map.obstacles) {
           if (o === s.block || o.breaks === 'floe') continue;
@@ -146,7 +148,8 @@ describe('the supply ship', () => {
       }
     }
     expect(types(events).filter((t) => t === 'supplyComes')).toHaveLength(2);
-    expect(nearest).toBeLessThan(35);
+    expect(nearest).toBeLessThan(id === 'dam' ? 95 : 35);
+    expect(inTunnel / 3 / sailed).toBeLessThan(0.35);
     expect((sailed * STEP) / 2).toBeLessThan(62);
     expect(w.supply).toBeNull();
   });

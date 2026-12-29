@@ -104,31 +104,34 @@ function tiling(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, size: 
   return t;
 }
 
-/** R is seabed depth at high tide, from the core. G is distance to rocks and hulls that should have foam around them. */
+/** R is seabed depth at high tide, from the core. G is distance to rocks and hulls that should have foam around them. B and A are distance and height of the nearest drowned wall. */
 function makeDepthTexture(map: MapConfig, size = 512): THREE.DataTexture {
   const data = new Uint16Array(size * size * 4);
+  const solid = map.obstacles.filter((o) => !o.breaks || o.breaks === 'berg').map((o) => ({ ...o, c: o.kind === 'box' ? Math.cos(o.rot) : 1, s: o.kind === 'box' ? Math.sin(o.rot) : 0 }));
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const x = ((i + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
       const z = ((j + 0.5) / size) * 2 * FIELD_HALF - FIELD_HALF;
       const depth = waterDepth(map, x, z);
-      let shore = 60;
-      for (const ob of map.obstacles) {
-        if (ob.breaks && ob.breaks !== 'berg') continue;
+      let shore = 60, ruin = 60, top = -99;
+      for (const ob of solid) {
         const dx = x - ob.x, dz = z - ob.z;
         let d: number;
         if (ob.kind === 'circle') d = Math.hypot(dx, dz) - ob.r * 0.85;
         else {
-          const c = Math.cos(ob.rot), s = Math.sin(ob.rot);
+          const { c, s } = ob;
           d = Math.hypot((dx * c - dz * s) / ob.hx, (dx * s + dz * c) / ob.hz);
           d = (d - 0.85) * ob.hx;
         }
-        shore = Math.min(shore, 0.7 + Math.max(0, d * 0.8));
+        const foam = 0.7 + Math.max(0, d * 0.8);
+        if (ob.top === undefined) shore = Math.min(shore, foam);
+        else if (foam < ruin) { ruin = foam; top = ob.top; }
       }
       const o = (j * size + i) * 4;
       data[o] = THREE.DataUtils.toHalfFloat(depth);
       data[o + 1] = THREE.DataUtils.toHalfFloat(shore);
-      data[o + 3] = THREE.DataUtils.toHalfFloat(1);
+      data[o + 2] = THREE.DataUtils.toHalfFloat(ruin);
+      data[o + 3] = THREE.DataUtils.toHalfFloat(top);
     }
   }
   const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.HalfFloatType);
@@ -161,6 +164,9 @@ function makeGrid(n: number): THREE.BufferGeometry {
   g.setIndex(new THREE.BufferAttribute(index, 1));
   return g;
 }
+
+/** The gate that is closest. */
+const GATE = `float gateAt(float x){ float a = uGates.x; if (abs(x - uGates.y) < abs(x - a)) a = uGates.y; if (abs(x - uGates.z) < abs(x - a)) a = uGates.z; return a; }`;
 
 export class Water {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
@@ -199,13 +205,16 @@ export class Water {
         uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
         // Searchlight: place, angle, strength, then half its width and its reach.
         uBeam: { value: new THREE.Vector4() }, uBeamB: { value: new THREE.Vector2(0.17, 135) },
+        // The dam: where its wall is, half the width of a gate, how far the water dips there, how far the gates are open.
+        uDam: { value: new THREE.Vector4(1e6, 1, 0, 0) }, uGates: { value: new THREE.Vector3() },
         uDye: { value: null }, uDyed: { value: 0 },
         uOil: { value: null }, uOily: { value: 0 },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
       vertexShader: `
         uniform float uTime, uHalf; uniform vec4 uWaveA[WAVES]; uniform vec2 uWaveB[WAVES]; uniform vec4 uSea; uniform sampler2D uDepth;
-        uniform float uLevel; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR;
+        uniform float uLevel; uniform vec4 uWhirl, uGiant, uGiantB, uDam; uniform vec2 uWhirlR; uniform vec3 uGates;
+        ${GATE}
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         // Must match waveHeight() in core/waves.ts and eventHeight() in core/match.ts.
         float sea(vec2 p){
@@ -221,6 +230,7 @@ export class Water {
             float d = (dot(p, uGiant.xy) - uGiant.z) / uGiantB.z;
             if (abs(d) < 4.) h += uGiantB.y * uGiant.w * exp(-d * d) * smoothstep(uGiantB.w, uGiantB.w * .7, abs(p.x * uGiant.y - p.y * uGiant.x - uGiantB.x));
           }
+          if (uDam.w > 0.) h -= uDam.z * uDam.w * smoothstep(uDam.x - 16., uDam.x + 3., p.y) * smoothstep(uDam.y + 5., uDam.y - 2., abs(p.x - gateAt(p.x)));
           return h;
         }
         void main(){
@@ -237,15 +247,20 @@ export class Water {
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
         uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
-        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil, uDye; uniform float uDyed; uniform float uOily; uniform vec2 uBeamB;
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil, uDye; uniform float uDyed; uniform float uOily; uniform vec2 uBeamB; uniform vec4 uDam; uniform vec3 uGates;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
+        ${GATE}
         vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
         void main(){
           vec2 p = vPos.xz;
+          // The lake ends at the wall. Behind it is the gorge.
+          if (p.y > uDam.x + 4.5) discard;
           vec2 uv = (p + uHalf) / (2. * uHalf);
           vec4 field = texture2D(uDepth, uv);
           float depth = field.r + uLevel, shore = min(depth, field.g);
+          // Walls that have come up out of the water get foam like any rock.
+          if (uLevel < field.a - .5) shore = min(shore, field.b);
           vec3 toEye = cameraPosition - vPos;
           float dist = length(toEye);
           vec3 V = toEye / dist;
@@ -327,6 +342,13 @@ export class Water {
             if (g.w <= 0.) continue;
             float d = abs(length(p - g.xy) - g.z);
             cover = max(cover, g.w * (1. - smoothstep(.0, 1.1, d)) * .95);
+          }
+          if (uDam.w > 0.) {
+            // The current pulls long streaks of foam towards the open gates.
+            vec2 g = vec2(uDam.x + 7. - p.y, p.x - gateAt(p.x));
+            float run = length(g), a = atan(g.y, g.x), close = smoothstep(62., 6., run);
+            float streak = texture2D(uFoamMap, vec2(a * 1.9, run / 27. + uTime * .42)).r * .6 + texture2D(uFoamMap, vec2(a * 4.3 + .4, run / 13. + uTime * .9)).r * .4;
+            cover = max(cover, uDam.w * close * (.24 + .95 * smoothstep(.36, .72, streak)) + uDam.w * smoothstep(17., 7., run) * .5);
           }
           float hole = 0.;
           if (uWhirl.z > 0.) {
@@ -433,7 +455,10 @@ export class Water {
   setMap(map: MapConfig): void {
     let t = this.depths.get(map.id);
     if (!t) this.depths.set(map.id, (t = makeDepthTexture(map)));
-    this.mesh.material.uniforms.uDepth!.value = t;
+    const u = this.mesh.material.uniforms, { dam } = map;
+    u.uDepth!.value = t;
+    u.uDam!.value.set(dam?.z ?? 1e6, dam?.half ?? 1, dam?.dip ?? 0, 0);
+    if (dam) u.uGates!.value.fromArray(dam.gates);
   }
 
   beam(x: number, z: number, angle: number, power: number, width: number, reach: number): void {
@@ -475,6 +500,7 @@ export class Water {
   syncEvent(s: SeaState): void {
     const u = this.mesh.material.uniforms, { whirlpool: w, wave } = this.match;
     tide.value = s.level;
+    u.uDam!.value.w = s.gates;
     u.uWhirl!.value.set(s.whirlX, s.whirlZ, s.whirl, w.dip);
     u.uWhirlR!.value.set(w.radius, w.core);
     u.uGiant!.value.set(s.dirX, s.dirZ, s.front, s.giant);

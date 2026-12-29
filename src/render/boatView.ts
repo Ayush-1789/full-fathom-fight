@@ -1,3 +1,4 @@
+import { plunge } from './dam';
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import { isUnder } from '../core/dive';
@@ -73,6 +74,18 @@ export class BoatView {
   /** The wreck lifts its bow, rolls over and slides under. */
   private goDown(b: BoatState, time: number, dt: number): void {
     this.down += dt;
+    if (this.world.overDam(b.z)) {
+      // Over the edge and down, with the bow first.
+      const t = this.down, { down, out } = plunge(t);
+      this.pitch += (-1.25 - this.pitch) * damp(1.5, dt);
+      this.roll += dt * 0.55;
+      this.group.position.set(b.x, b.y - down, b.z + out);
+      this.group.rotation.set(-this.pitch, b.heading, this.roll);
+      this.jets.emissiveIntensity = 0;
+      this.body.visible = true;
+      this.outline.visible = false;
+      return;
+    }
     const t = this.down, sea = this.world.seaHeightAt(b.x, b.z, time);
     this.pitch += (0.95 * Math.min(1, t * 0.7) - this.pitch) * damp(2.5, dt);
     this.roll += (Math.min(0.9, t * 0.5) - this.roll) * damp(2, dt);

@@ -1,3 +1,4 @@
+import { nearestGate } from '../core/match';
 import { aimTall, aimTarget, canBeHit } from '../core/combat';
 import { hitsObstacle } from '../core/collide';
 import { clamp } from '../core/math';
@@ -148,7 +149,9 @@ export class Hud {
     if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
     if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.replay(this.hitMark);
     if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
-    if (e.type === 'seaWarning') this.say(e.kind === 'whirlpool' ? 'Whirlpool forming. Stay away from it' : 'Giant wave coming. Point your bow at it', 3.2);
+    if (e.type === 'seaWarning') this.say(e.kind === 'gates' ? 'Sirens! The dam is about to open. Get away from the wall' : e.kind === 'whirlpool' ? 'Whirlpool forming. Stay away from it' : 'Giant wave coming. Point your bow at it', 3.2);
+    if (e.type === 'seaStart' && e.kind === 'gates') this.say('The gates are open', 2);
+    if (e.type === 'seaEnd' && e.kind === 'gates') this.say('The gates are closed. The lake has dropped, watch for walls', 3);
     if (e.type === 'tideFalling') this.say('The tide is falling. Watch the sandbars', 2.6);
     if (e.type === 'zoneTaken' || e.type === 'zoneLost') this.zoneNews(e);
     if (e.type === 'streak' && e.count >= STREAK && e.boat !== this.me) this.addRow(e.boat, `has sunk ${e.count} in a row`);
@@ -373,12 +376,24 @@ export class Hud {
     // The giant wave, from the warning until it has gone past.
     const sea = this.world.sea(frame.time);
     const gap = b.x * sea.dirX + b.z * sea.dirZ - sea.front;
-    if (sea.marked && this.world.plan.kind === 'wave' && gap > -6 && Math.abs(b.x * sea.dirZ - b.z * sea.dirX - sea.offset) < this.world.config.match.wave.band * 1.05) {
+    if (!this.world.config.map.dam && sea.marked && this.world.plan.kind === 'wave' && gap > -6 && Math.abs(b.x * sea.dirZ - b.z * sea.dirX - sea.offset) < this.world.config.match.wave.band * 1.05) {
       const arrow = (this.threats[used] ??= make('threat', this.arrowBox));
       used++;
       arrow.hidden = false;
       arrow.style.setProperty('--near', String(clamp(1.7 - gap / 130, 0.9, 1.6)));
       place(arrow, this.bearing(b, b.x - sea.dirX * 50, b.z - sea.dirZ * 50));
+    }
+    // The open gates, while their current can be felt.
+    const { dam } = this.world.config.map;
+    if (dam && sea.marked && !b.sunk) {
+      const x = nearestGate(dam, b.x), far = Math.hypot(b.x - x, b.z - dam.z);
+      if (far < dam.reach) {
+        const arrow = (this.threats[used] ??= make('threat', this.arrowBox));
+        used++;
+        arrow.hidden = false;
+        arrow.style.setProperty('--near', String(clamp(1.7 - far / 60, 0.6, 1.6)));
+        place(arrow, this.bearing(b, x, dam.z));
+      }
     }
     for (let i = used; i < this.threats.length; i++) this.threats[i]!.hidden = true;
 
@@ -454,7 +469,9 @@ export class Hud {
     const { timed, timeLeft, matchTime, plan, config: { match } } = this.world;
     const left = Math.ceil(timeLeft - 1e-6);
     const until = Math.ceil(match.event.from - matchTime);
-    const note = !timed ? '' : matchTime >= match.event.warnAt && matchTime < match.event.to
+    const { dam } = this.world.config.map, gates = dam?.opens.find(([from, to]) => matchTime >= from - dam.warn && matchTime < to);
+    const opens = gates ? Math.ceil(gates[0] - matchTime) : 0;
+    const note = !timed ? '' : gates ? (opens > 0 ? `Dam opens in ${opens}` : 'Dam open') : dam ? (matchTime >= match.rush.at ? 'Final rush' : '') : matchTime >= match.event.warnAt && matchTime < match.event.to
       ? `${plan.kind === 'whirlpool' ? 'Whirlpool' : 'Giant wave'}${until > 0 ? ` in ${until}` : ''}`
       : matchTime >= match.rush.at ? 'Final rush' : matchTime >= match.tide.from ? 'Low tide' : '';
     const text = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}|${note}`;

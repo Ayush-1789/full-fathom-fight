@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { seededRandom, smoothstep } from '../core/math';
-import { waterDepth } from '../core/terrain';
+import { insideLake, waterDepth } from '../core/terrain';
 import type { IslandConfig, MapConfig, ObstacleConfig } from '../core/types';
-import { outdoor, texture, tide, underwater } from './materials';
+import { dry, outdoor, texture, tide, underwater } from './materials';
 import { skyUniforms } from './sky';
 
 const hash = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -14,11 +14,35 @@ function noise(x: number, y: number): number {
 }
 
 /** Sea stacks. Icebergs, floes and barges are circles too, but they float. */
-const isRock = (o: ObstacleConfig) => o.kind === 'circle' && !o.breaks && !o.id.startsWith('berg');
+const isRock = (o: ObstacleConfig) => o.kind === 'circle' && !o.breaks && !o.id.startsWith('berg') && o.id !== 'tower';
+
+/** Sharp ridges, from 0 to 1. */
+const ridge = (x: number, z: number) => 1 - Math.abs(noise(x, z) * 2 - 1);
+
+/** Mountains around the lake, and the gorge behind the dam. */
+function alpine(map: MapConfig, x: number, z: number): number {
+  const wall = map.dam!.z + 3, gorge = z > wall, { rise } = map.basin!;
+  // The gorge winds away from the dam.
+  const px = gorge ? x - (55 + smoothstep(200, 600, z - wall) * 150) * Math.sin((z - wall) / 170) * smoothstep(40, 260, z - wall) : x;
+  // Far away the mountains close it off.
+  const d = Math.min(insideLake(map, px, z), 60 - Math.max(0, z - wall - 420) * 0.55), far = Math.max(0, -d);
+  let h = gorge ? (d > 0 ? 0 : far * rise) : -waterDepth(map, x, z);
+  if (gorge && d > 0) {
+    const crag = (ridge(x / 17, z / 23) - 0.5) * 9 * smoothstep(0, 8, d) * smoothstep(40, 24, d);
+    h = -76 * smoothstep(0, 30, d + crag * 0.4) + crag + (noise(x / 8, z / 8) - 0.5) * 3 * smoothstep(20, 40, d);
+  }
+  if (far > 60) h = 60 * rise + 260 * (1 - Math.exp(-(far - 60) / 420)) + (h > far * rise + 1 ? h - far * rise : 0);
+  if (far > 18) {
+    const high = smoothstep(18, 320, far);
+    h += high * ((ridge(x / 230 + 7, z / 230) - 0.45) * 190 + (ridge(x / 97, z / 97 + 3) - 0.5) * 85) + smoothstep(18, 90, far) * ((ridge(x / 41, z / 41) - 0.5) * 17 + (ridge(x / 17, z / 17) - 0.5) * 6);
+  }
+  return h;
+}
 
 /** Ground height. Follows the core's depth exactly up to the shore, then adds rough detail inland. */
 export function groundHeight(map: MapConfig, x: number, z: number): number {
-  const h = -waterDepth(map, x, z);
+  const h = map.basin ? alpine(map, x, z) : -waterDepth(map, x, z);
+  if (map.dam && z > map.dam.z + 3) return h;
   const inland = smoothstep(0.6, 3, h);
   // Sea rocks rise straight out of deep water inside their collision circle.
   let stack = -99;
@@ -60,8 +84,26 @@ function seat(geometry: THREE.BufferGeometry, place: THREE.Matrix4, ground: (x: 
   return true;
 }
 
+/** Everything beyond the detailed ground, with cells that grow towards the horizon. */
+function makeMountains(map: MapConfig, half: number): THREE.BufferGeometry {
+  const inner = 28, outer = 34, reach = 1500;
+  const line = [...Array.from({ length: outer }, (_, i) => -half + 3 - (reach - half) * (1 - i / outer) ** 1.7), ...Array.from({ length: inner + 1 }, (_, i) => (half - 3) * ((i / inner) * 2 - 1)), ...Array.from({ length: outer }, (_, i) => half - 3 + (reach - half) * ((i + 1) / outer) ** 1.7)];
+  const pos: number[] = [], index: number[] = [], n = line.length;
+  // The rim lies a little below the detailed ground, so no gap shows between them.
+  for (const z of line) for (const x of line) pos.push(x, groundHeight(map, x, z) - (Math.max(Math.abs(x), Math.abs(z)) < half ? 2.5 : 0), z);
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    if (i >= outer && i < outer + inner && j >= outer && j < outer + inner) continue;
+    const a = j * n + i;
+    index.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+  }
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
-  const step = 1.35, half = map.radius + 12, n = Math.ceil((half * 2) / step);
+  const step = map.basin ? 1.9 : 1.35, half = map.radius + 12, n = Math.ceil((half * 2) / step);
   const pos = new Float32Array((n + 1) ** 2 * 3);
   const index: number[] = [];
   for (let j = 0, o = 0; j <= n; j++) {
@@ -70,7 +112,7 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
       pos[o] = x; pos[o + 1] = groundHeight(map, x, z); pos[o + 2] = z;
       if (i === n || j === n) continue;
       const a = j * (n + 1) + i;
-      if (pos[o + 1]! > -map.deepDepth + 0.5) index.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+      if (pos[o + 1]! > -map.deepDepth + 0.5 || (map.dam && z > map.dam.z)) index.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -83,6 +125,8 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
     s.uniforms.uTide = tide;
     s.uniforms.uNight = skyUniforms.uNight;
     s.uniforms.uSnow = { value: snow ? 1 : 0 };
+    s.uniforms.uAlp = { value: map.basin ? 1 : 0 };
+    s.uniforms.uDry = dry;
     s.uniforms.uRock = { value: texture('cliff_side_diff', true) };
     s.uniforms.uGrass = { value: texture('aerial_grass_rock_diff', true) };
     s.uniforms.uSand = { value: texture('coast_sand_rocks_02_diff', true) };
@@ -91,32 +135,43 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWp = position; vWn = normal;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand; uniform float uTide, uNight, uSnow;
+        varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand; uniform float uTide, uNight, uSnow, uAlp, uDry;
         vec3 sides(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }
         float th(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(th(i), th(i + vec2(1., 0.)), f.x), mix(th(i + vec2(0., 1.)), th(i + vec2(1., 1.)), f.x), f.y); }`)
       .replace('#include <map_fragment>', `
+        // The gorge behind the dam is far below the water, but dry.
+        float gy = vWp.z > uDry ? max(vWp.y, 0.) + 4. : vWp.y;
         vec3 wn = normalize(vWn);
         vec3 w = pow(abs(wn), vec3(5.)); w /= w.x + w.y + w.z;
         vec3 rock = sides(uRock, vWp / 7., w) * .62 + sides(uRock, vWp / 23., w) * .38;
         rock *= vec3(.80, .80, .84);
         rock = mix(vec3(dot(rock, vec3(.33))), rock, .5);
+        if (uAlp > .5) rock = mix(vec3(dot(rock, vec3(.33))), rock, .45) * vec3(.80, .84, .88) * (.72 + .5 * tn(vWp.xy / 19. + vWp.z / 23.));
         vec3 grass = texture2D(uGrass, vWp.xz / 9.).rgb * vec3(.60, .70, .46);
         vec3 sand = texture2D(uSand, vWp.xz / 5.).rgb * .85;
         float flatness = smoothstep(.62, .84, wn.y + (rock.g - .3) * .35);
-        vec3 ground = mix(rock, grass, flatness * smoothstep(1.7, 2.9, vWp.y + rock.r * 2.));
-        ground = mix(sand, ground, smoothstep(.5, 1.7, vWp.y + (rock.r - .3) * 3.));
+        if (vWp.z > uDry) flatness *= smoothstep(-22., 4., vWp.y);
+        vec3 ground = mix(rock, grass, flatness * smoothstep(1.7, 2.9, gy + rock.r * 2.));
+        ground = mix(sand, ground, smoothstep(.5, 1.7, gy + (rock.r - .3) * 3.));
         if (uSnow > .5) {
           // Snow lies on everything that is not steep, deeper in the hollows.
           rock = mix(vec3(dot(rock, vec3(.33))), rock, .35) * vec3(.62, .70, .80);
           float drift = texture2D(uSand, vWp.xz / 31.).g + texture2D(uRock, vWp.xz / 13.).g * .5;
-          float lies = smoothstep(.50, .74, wn.y + (drift - .45) * .35) * smoothstep(.5, 1.5, vWp.y + drift);
+          float lies = smoothstep(.50, .74, wn.y + (drift - .45) * .35) * smoothstep(.5, 1.5, gy + drift);
           vec3 white = vec3(.74, .80, .87) * (.84 + .3 * drift);
-          ground = mix(mix(sand * vec3(.55, .62, .70), rock, smoothstep(.4, 1.5, vWp.y)), white, lies);
+          ground = mix(mix(sand * vec3(.55, .62, .70), rock, smoothstep(.4, 1.5, gy)), white, lies);
         }
-        float wet = 1. - smoothstep(.45, 1.25, vWp.y + (sand.r - .4));
+        if (uAlp > .5) {
+          // Woods on the slopes, bare rock where it is steep, snow on the peaks.
+          float big = tn(vWp.xz / 41.) * .6 + tn(vWp.xz / 12.) * .4, leaves = tn(vWp.xz / 2.7) * tn(vWp.xz / 6.3 + 3.);
+          float wood = smoothstep(.42, .62, wn.y) * smoothstep(3., 12., gy) * smoothstep(165., 115., vWp.y + big * 60.);
+          ground = mix(ground * vec3(.92, .95, 1.), mix(vec3(.010, .017, .011), vec3(.040, .056, .026), leaves * 1.7), wood * (.55 + .45 * big));
+          ground = mix(ground, vec3(.70, .77, .85), smoothstep(118., 158., vWp.y + big * 70. - 35.) * smoothstep(.36, .60, wn.y + (rock.r - .3) * .5));
+        }
+        float wet = 1. - smoothstep(.45, 1.25, gy + (sand.r - .4));
         // The strip that falls dry at low tide: rippled sand, weed, stones and water left behind.
-        float bed = 1. - smoothstep(-.1, .7, vWp.y + (rock.r - .3) * 1.5), puddle = 0., relief = 0.;
+        float bed = 1. - smoothstep(-.1, .7, gy + (rock.r - .3) * 1.5), puddle = 0., relief = 0.;
         if (bed > 0.) {
           vec2 q = vWp.xz;
           float broad = tn(q / 9.) * .65 + tn(q / 4.1 + 7.) * .35, mid = tn(q / 1.9 + 3.) * .6 + tn(q / .8) * .4;
@@ -125,21 +180,21 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
           vec3 bare = mix(vec3(.205, .160, .100), vec3(.060, .050, .036), smoothstep(.30, .70, broad + (mid - .5) * .5));
           bare *= (.62 + .8 * fine) * (1. + .16 * ripple);
           // Weed hangs thickest along the old waterline and grows in patches further down.
-          float line = smoothstep(-.95, -.25, vWp.y) * smoothstep(.75, .1, vWp.y);
+          float line = smoothstep(-.95, -.25, gy) * smoothstep(.75, .1, gy);
           float weed = smoothstep(.56, .72, mid * .55 + broad * .45 + line * .24);
           bare = mix(bare, mix(vec3(.008, .011, .004), vec3(.040, .044, .010), fine), weed * .92);
           float stones = smoothstep(.56, .78, tn(q * 2.6 + 11.) * .35 + tn(q * 1.1) * .25 + tn(q / 6. + 5.) * .4) * (1. - weed);
           bare = mix(bare, rock * .75, stones * .85);
-          puddle = smoothstep(.33, .27, broad * .75 + mid * .25) * smoothstep(.80, .93, wn.y) * (1. - weed) * smoothstep(uTide + .1, uTide + .5, vWp.y);
+          puddle = smoothstep(.33, .27, broad * .75 + mid * .25) * smoothstep(.80, .93, wn.y) * (1. - weed) * smoothstep(uTide + .1, uTide + .5, gy);
           bare = mix(bare, vec3(.030, .036, .036), puddle * .8);
           // It dries slowly from the top down.
-          bare *= mix(1.35, .8, smoothstep(1.5, .1, vWp.y - uTide));
+          bare *= mix(1.35, .8, smoothstep(1.5, .1, gy - uTide));
           if (uSnow > .5) bare = mix(vec3(dot(bare, vec3(.33))), bare, .45) * vec3(.82, .92, 1.02);
           ground = mix(ground * mix(1., .46, wet), bare, bed);
           relief = (ripple * .035 * (1. - weed) + weed * fine * .10 + stones * .06) * bed * (1. - puddle);
         } else ground *= mix(1., .46, wet);
         // Water swallows the light, so the seabed gets darker with depth.
-        diffuseColor.rgb = ground * exp(min(vWp.y + .3 - uTide, 0.) * .55);`)
+        diffuseColor.rgb = ground * exp(min(gy + .3 - uTide, 0.) * .55);`)
       // Rough, because a smooth shore mirrors the sky at a low angle and looks like fog.
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(.95, .80, wet), .10, puddle);')
       .replace('#include <fog_fragment>', underwater('vWp'))
@@ -156,6 +211,7 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
   };
   const mesh = new THREE.Mesh(g, m);
   mesh.receiveShadow = mesh.castShadow = true;
+  if (map.basin) mesh.add(new THREE.Mesh(makeMountains(map, half), m));
   return mesh;
 }
 
@@ -241,6 +297,15 @@ export async function addRocks(group: THREE.Group, map: MapConfig, snow = false)
       const x = isle.x + Math.sin(a) * r, z = isle.z + Math.cos(a) * r;
       if (r > 0) put(chance() < 0.5 ? 'rock_moss_set_01' : 'namaqualand_boulder_02', x, ground(x, z) - 0.35 * s, z, chance() * 6.3, s);
     }
+  }
+  if (map.basin) for (const side of [-1, 1]) for (let z = -158; z < map.dam!.z - 12; z += 5 + random() * 3) {
+    // Rocks along the shore of the lake, facing the water.
+    let x = 0;
+    while (Math.abs(x) < 200 && (insideLake(map, x, z) > 40 || ground(x, z) < 0.7 || waterDepth(map, x, z) > -0.4 || insideLake(map, x, z) > 0)) x += side * 0.5;
+    const a = -side * 1.571 + (random() - 0.5) * 0.5, s = 0.8 + random() * 1.1;
+    if (random() < 0.5) put('namaqualand_cliff_01', x + side * 1.8, -0.6, z, a, 0.7 + random() * 0.6, -0.1);
+    else if (random() < 0.4) put('namaqualand_cliff_02', x + side * 2.6, -0.8, z, a, 0.7 + random() * 0.4, -0.1);
+    else put('namaqualand_boulder_02', x + side * s * 0.6, ground(x, z) - 0.32 * s, z, random() * 6.3, s);
   }
   for (const o of map.obstacles) {
     if (o.kind !== 'circle' || !isRock(o)) continue;

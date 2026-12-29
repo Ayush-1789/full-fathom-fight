@@ -1,5 +1,5 @@
 import { aimTarget, canBeHit, leadPoint } from '../core/combat';
-import { bandAt } from '../core/match';
+import { bandAt, nearestGate } from '../core/match';
 import { hitsObstacle, obstacleAt } from '../core/collide';
 import { isUnder, showsBubbles } from '../core/dive';
 import { landing } from '../core/scenery';
@@ -132,9 +132,13 @@ export class BotController implements Controller {
     // 2. Choose what to do
     const pull = (c: { x: number; z: number; item: ItemType; left?: number }) => range(c) * (style.likes?.includes(c.item) || c.left !== undefined ? 0.4 : 1);
     const crate = me.item ? null : world.crates.filter((c) => c.returnsIn <= 0).sort((a, b) => pull(a) - pull(b))[0] ?? null;
+    // With the gates of the dam open, someone nearer to the edge can be pushed over it.
+    const sea = world.sea(), { dam } = world.config.map;
+    const toGate = (p: { x: number; z: number }) => Math.hypot(nearestGate(dam!, p.x) - p.x, dam!.z - p.z);
+    const pushable = (p: { x: number; z: number }) => !!dam && sea.gates > 0 && toGate(p) < 48 && toGate(p) < toGate(me) - 3;
     const front = style.leader ? world.standings().find((b) => b.team !== me.team) : undefined;
     const score = (s: Sighting) =>
-      range(s) * (0.6 + 0.4 * (s.health / 100)) - (style.weak ?? 0) * (100 - s.health) * 0.7 - (front && front.sinks > 0 && s.id === front.id ? 90 * style.leader! : 0) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) - (s.id === this.grudge ? 45 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
+      range(s) * (0.6 + 0.4 * (s.health / 100)) - (style.weak ?? 0) * (100 - s.health) * 0.7 - (front && front.sinks > 0 && s.id === front.id ? 90 * style.leader! : 0) + Math.abs(angle(s)) * 9 + this.crowd(s.id) * 26 - (s.id === this.target ? 14 : 0) - (s.id === this.grudge ? 45 : 0) - (pushable(s) ? 55 : 0) + (world.time - s.seen > 0.3 ? 20 : 0);
     const prey = enemies.sort((a, b) => score(a) - score(b))[0];
     if (dodge !== null) this.plan = { kind: 'dodge', heading: dodge };
     else if (this.planFor <= 0 || this.plan.kind === 'dodge' || (this.plan.kind === 'crate' && me.item) || (this.plan.kind === 'attack' && !this.seen.has(this.plan.id))) {
@@ -172,11 +176,17 @@ export class BotController implements Controller {
       hurry = near > 55;
       const facing = Math.abs(wrap(Math.atan2(me.x - target.x, me.z - target.z) - target.heading)) < 0.6;
       // Keep some distance, or pass alongside, unless this one likes to ram.
-      if (near < Math.max(style.keep, 9) && !isUnder(me) && (style.ram < 0.6 || (facing && me.health < 45))) want += (angle(target) > 0 ? -1 : 1) * 0.75;
+      if (pushable(target)) hurry = true;
+      else if (near < Math.max(style.keep, 9) && !isUnder(me) && (style.ram < 0.6 || (facing && me.health < 45))) want += (angle(target) > 0 ? -1 : 1) * 0.75;
+    }
+
+    // Away from the gates of the dam before the current is too strong.
+    if (dam && sea.marked && this.plan.kind !== 'dodge') {
+      const gate = nearestGate(dam, me.x), d = toGate(me), hunting = !!target && pushable(target);
+      if (d < (hunting ? 20 : 26 + 12 * settings.skill)) { want = Math.atan2(me.x - gate, me.z - dam.z); hurry = d > 16; }
     }
 
     // Meet the giant wave with the bow or the stern.
-    const sea = world.sea();
     if (sea.giant > 0 && this.plan.kind !== 'dodge') {
       if (this.seaWise.round !== world.round) this.seaWise = { round: world.round, yes: random() < 0.3 + settings.skill * 0.6 };
       const gap = me.x * sea.dirX + me.z * sea.dirZ - sea.front;
@@ -324,6 +334,7 @@ export class BotController implements Controller {
         if (!under && this.world.fires.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 1)) cost += weight * 0.8;
         if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.atX - x, p.atZ - z) < (this.world.config.breaks[p.kind]!.blast ? 24 : p.kind === 'pier' || this.world.config.breaks[p.kind]!.calve ? 13 : 6))) cost += weight * 0.8;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
+        if (map.dam && sea.marked && z > map.dam.z - 24) cost += weight * 0.7;
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
       }

@@ -38,5 +38,8 @@
   "Tempest.taunt": [76.239, 1.129, "You are too slow!"],
   "Tempest.sunk": [77.447, 1.479, "I'm hit! I'm hit!"],
   "Anvil.taunt": [79.006, 1.741, "Mind where you sail."],
-  "Anvil.sunk": [80.827, 1.27, "Abandon ship!"]
+  "Anvil.sunk": [80.827, 1.27, "Abandon ship!"],
+  "crew.gates": [82.178, 3.911, "Sirens! The dam is opening! Get away from the wall!"],
+  "crew.village": [86.169, 3.29, "The lake has dropped. Watch for the old village."],
+  "crew.over": [89.539, 1.598, "Over the edge they go!"]
 }

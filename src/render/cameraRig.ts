@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math';
 import { isUnder } from '../core/dive';
+import { plunge } from './dam';
 import type { BoatState } from '../core/types';
 import type { World } from '../core/world';
 
@@ -19,6 +20,8 @@ export class CameraRig {
   private ready = false;
   private shift = 0;
   private bank = 0;
+  /** Seconds since the boat went over the dam. */
+  private falling = 0;
 
   kick(amount: number): void {
     this.shake = Math.min(1, this.shake + amount);
@@ -90,7 +93,13 @@ export class CameraRig {
     const up = orbiting ? 2.5 : b.sunk ? 8 : under ? 7.4 : 5.3;
     const ground = Math.max(world.seaHeightAt(x, z, time), world.groundAt(x, z)) + 2.2;
     this.camera.position.set(x, Math.max(this.height + up, ground), z);
-    this.camera.lookAt(b.x + sin * (orbiting ? 0 : 7), this.height + (orbiting ? 1.5 : 1.7), b.z + cos * (orbiting ? 0 : 7));
+    this.falling = b.sunk && world.overDam(b.z) ? this.falling + dt : 0;
+    if (this.falling > 0) {
+      // Leans out over the edge and looks down after the boat.
+      const { down, out } = plunge(this.falling), up = 1 - Math.exp(-2.4 * this.falling);
+      this.camera.position.set(b.x * (1 - up) + (b.x + 3) * up, b.y + 4.5 + 2.5 * up, b.z - 9 + 18 * up);
+      this.camera.lookAt(b.x, b.y - down, b.z + out);
+    } else this.camera.lookAt(b.x + sin * (orbiting ? 0 : 7), this.height + (orbiting ? 1.5 : 1.7), b.z + cos * (orbiting ? 0 : 7));
 
     // Lean slightly with turns, and tremble at full boost.
     this.bank += (clamp(b.yawRate, -2, 2) * speed * 0.035 - this.bank) * damp(4);

@@ -1,7 +1,7 @@
 import { launch, stepDriving, stepHeight, type SeaSample } from './boat';
 import { stepCollisions } from './collide';
 import { hurt, makeCrates, safestSpawn, shove, stepCrates, stepItems, stepProjectiles, stepRams, stepWeapons, surfaceStrike } from './combat';
-import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './match';
+import { bandAt, CALM, eventHeight, nearestGate, planSea, seaState, type SeaPlan } from './match';
 import { isUnder, stepDive } from './dive';
 import { wrap } from './math';
 import { waterDepth } from './terrain';
@@ -11,7 +11,7 @@ import { smoothRoute, stepSupply, type Supply } from './supply';
 import { makeGuns, stepGuns, type Guns } from './guns';
 import { makeZones, stepZones, type Zone } from './zones';
 import { wavePhases, waveHeight } from './waves';
-import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MapConfig, type MatchMode, type Mine, type SeaState, type Shot, type Strike, type Tether, type Torpedo, type Weather } from './types';
+import { IDLE_INPUT, type BoatInput, type BoatState, type BoatType, type Crate, type GameConfig, type GameEvent, type Harpoon, type MapConfig, type MatchMode, type Mine, type ObstacleConfig, type SeaState, type Shot, type Strike, type Tether, type Torpedo, type Weather } from './types';
 
 export const STEPS_PER_SECOND = 30;
 export const STEP = 1 / STEPS_PER_SECOND;
@@ -54,6 +54,8 @@ export class World {
   plan: SeaPlan;
   private startTick = 0;
   private seaAt = -1;
+  /** Which gates and drowned walls were in the way at the last look. */
+  private standing = '';
   private seaNow: SeaState = CALM;
 
   constructor(readonly config: GameConfig, public seed: number) {
@@ -115,12 +117,28 @@ export class World {
     this.place = map;
     this.weather = weather;
     this.config.map = { ...map };
-    this.config.sea.amplitude = this.calmAmplitude * (weather === 'storm' ? this.config.match.storm.waves : 1);
+    this.config.sea.amplitude = this.calmAmplitude * (map.waves ?? 1) * (weather === 'storm' ? this.config.match.storm.waves : 1);
+  }
+
+  /** Whether something of the dam or the drowned village is in the way at this water level. */
+  private stands(o: ObstacleConfig, s: SeaState): boolean {
+    if (o.gate) return s.gates < 0.4;
+    return o.top === undefined || s.level - o.top < this.config.handling.draft;
+  }
+
+  /** Lets boats through open gates, and stops them at roofs that have come up. */
+  syncDam(): void {
+    if (!this.place.dam) return;
+    const s = this.sea(), now = this.place.obstacles.map((o) => (this.stands(o, s) ? 1 : 0)).join('');
+    if (now === this.standing) return;
+    this.refreshObstacles();
   }
 
   /** Broken things no longer stop boats and shots. */
   refreshObstacles(): void {
-    this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.config.breaks[o.breaks]!.calve || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden))));
+    const sea = this.sea();
+    this.standing = this.place.dam ? this.place.obstacles.map((o) => (this.stands(o, sea) ? 1 : 0)).join('') : '';
+    this.config.map.obstacles = this.place.obstacles.filter((o) => this.stands(o, sea) && (!o.breaks || this.config.breaks[o.breaks]!.calve || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden)))));
     for (const { o, kind, state } of this.pieces) {
       const size = this.config.breaks[kind]!.wreck;
       if (!size || state !== 'broken') continue;
@@ -176,7 +194,7 @@ export class World {
     if (time !== this.seaAt) {
       const { match, map } = this.config;
       this.seaAt = time;
-      this.seaNow = seaState(match, this.plan, map.whirlpool, map.radius, time - this.startTick * STEP);
+      this.seaNow = seaState(match, this.plan, map.whirlpool, map.radius, time - this.startTick * STEP, map.dam);
     }
     return this.seaNow;
   }
@@ -193,7 +211,7 @@ export class World {
 
   seaHeightAt(x: number, z: number, time = this.time): number {
     const s = this.sea(time);
-    const extra = s.whirl > 0 || s.giant > 0 ? eventHeight(this.config.match, s, x, z) : 0;
+    const extra = s.whirl > 0 || s.giant > 0 || s.gates > 0 ? eventHeight(this.config.match, s, x, z, this.config.map.dam) : 0;
     return s.level + waveHeight(this.config.sea, this.phases, waterDepth(this.config.map, x, z) + s.level, x, z, time, extra);
   }
 
@@ -234,9 +252,9 @@ export class World {
     this.supply = null;
     this.guns = makeGuns(this);
     this.route = this.config.map.route ? smoothRoute(this.config.map.route) : [];
-    if (this.pieces.length) this.refreshObstacles();
     this.startTick = this.tick;
     this.seaAt = -1;
+    if (this.pieces.length || this.place.dam) this.refreshObstacles();
     this.harpoons = [];
     this.tethers = [];
     this.strikes = [];
@@ -261,6 +279,7 @@ export class World {
     const { boats, dive, handling } = this.config;
     this.tick++;
     if (this.timed) this.stepClock(events);
+    this.syncDam();
 
     for (const b of [...this.boats]) {
       if (b.sunk) {
@@ -281,6 +300,7 @@ export class World {
       crush(this, b, events);
       if (b.sunk) continue;
       stepCollisions(b, this.config.map, handling, STEP, events, this.sea().level);
+      if (this.overDam(b.z)) { this.sweep(b, events); continue; }
 
       if (wasUnder && !isUnder(b)) {
         launch(b, dive.breachSpeed, events);
@@ -306,6 +326,15 @@ export class World {
     const { whirlpool: at } = this.config.map;
     const passes = (t: number) => now >= t - 1e-6 && now - STEP < t - 1e-6;
     const world = { boat: -1, x: at.x, z: at.z };
+    const { dam } = this.config.map;
+    if (dam) {
+      const gate = { boat: -1, x: 0, z: dam.z };
+      for (const [from, to] of dam.opens) {
+        if (passes(from - dam.warn)) events.push({ ...gate, type: 'seaWarning', kind: 'gates', angle: 0 });
+        if (passes(from)) events.push({ ...gate, type: 'seaStart', kind: 'gates' });
+        if (passes(to)) events.push({ ...gate, type: 'seaEnd', kind: 'gates' });
+      }
+    } else {
     if (passes(event.warnAt)) events.push({ ...world, type: 'seaWarning', kind, angle });
     if (passes(event.from)) {
       for (const b of this.boats) b.waved = false;
@@ -313,6 +342,7 @@ export class World {
     }
     if (passes(event.to)) events.push({ ...world, type: 'seaEnd', kind });
     if (passes(tide.from)) events.push({ ...world, type: 'tideFalling' });
+    }
     if (passes(rush.at)) events.push({ ...world, type: 'rush' });
     if (!this.over && passes(length)) {
       this.over = true;
@@ -320,10 +350,31 @@ export class World {
     }
   }
 
-  /** What the whirlpool and the giant wave do to a boat. */
+  /** Past the wall there is only air. */
+  overDam(z: number): boolean {
+    const { dam } = this.config.map;
+    return !!dam && z > dam.z + 4.5;
+  }
+
+  /** Nothing protects from the fall. Whoever hit the boat last gets the sink. */
+  private sweep(b: BoatState, events: GameEvent[]): void {
+    b.safeFor = b.shield = 0;
+    hurt(this, b, 1000, -1, 'dam', events);
+  }
+
+  /** What the whirlpool, the giant wave and the open gates do to a boat. */
   private stepSea(b: BoatState, events: GameEvent[]): void {
     const s = this.sea(), { whirlpool: w, wave } = this.config.match;
     b.seaGrace = Math.max(0, b.seaGrace - STEP);
+    const { dam } = this.config.map;
+    if (dam && s.gates > 0 && !b.airborne) {
+      const dx = nearestGate(dam, b.x) - b.x, dz = dam.z + 8 - b.z, d = Math.max(1, Math.hypot(dx, dz));
+      if (d < dam.reach) {
+        const pull = dam.pull * s.gates * (1 - d / dam.reach) ** 1.6 * (b.boostTime > 0 ? dam.boostGrip : 1);
+        b.vx += (dx / d) * pull * STEP;
+        b.vz += (dz / d) * pull * STEP;
+      }
+    }
     if (s.whirl > 0) {
       const dx = s.whirlX - b.x, dz = s.whirlZ - b.z, d = Math.max(0.5, Math.hypot(dx, dz));
       if (d < w.radius && !b.airborne) {

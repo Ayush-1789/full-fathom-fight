@@ -100,7 +100,7 @@ export interface IslandConfig {
 }
 
 /** `breaks` names the rules in breaks.json for something that can be destroyed. */
-export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean; breaks?: string; /** The way ice falls from it, as a heading. Without this it falls towards whatever hit it. */ face?: number } & (
+export type ObstacleConfig = { id: string; x: number; z: number; diveUnder: boolean; shotsPass?: boolean; breaks?: string; /** The way ice falls from it, as a heading. Without this it falls towards whatever hit it. */ face?: number; /** Stands in the way only while the gates of the dam are closed. */ gate?: boolean; /** Height of something drowned. It is in the way once the water has dropped to it. */ top?: number } & (
   | { kind: 'circle'; r: number }
   | { kind: 'box'; hx: number; hz: number; rot: number }
 );
@@ -178,7 +178,7 @@ export interface CombatConfig {
 /** Everyone alone, two teams that count sinks, or two teams that hold zones. */
 export type MatchMode = 'solo' | 'teams' | 'zones';
 
-export type SeaEventKind = 'whirlpool' | 'wave';
+export type SeaEventKind = 'whirlpool' | 'wave' | 'gates';
 
 /** Everything that depends on the match clock. Times are seconds from the start. */
 export interface MatchConfig {
@@ -223,6 +223,8 @@ export interface SeaState {
   offset: number;
   /** 1 from the warning until the event is over. */
   marked: number;
+  /** How far the gates of the dam are open, 0 to 1. */
+  gates: number;
 }
 
 export type Weather = 'day' | 'storm';
@@ -248,6 +250,34 @@ export interface MapConfig {
   guns?: { name: string; x: number; z: number; radius: number; barrels: { x: number; z: number }[] };
   islands: IslandConfig[];
   obstacles: ObstacleConfig[];
+  /** How high the waves are here. 1 when left out. */
+  waves?: number;
+  /**
+   * A lake instead of open sea. `shore` lists how wide it is on both sides of its middle line, from south to north,
+   * and `bend` how far that line swings. The land around it climbs by `rise` for each metre.
+   */
+  basin?: { shore: [number, number][]; bend: number; shelf: number; rise: number };
+  dam?: DamConfig;
+}
+
+/** A wall across the lake at `z`. Its gates open now and then, the water runs out, and boats go with it. */
+export interface DamConfig {
+  z: number;
+  /** Half the width of a gate, and where they are. */
+  half: number;
+  gates: number[];
+  /** When they open and close, in seconds of the match, how long before that sirens sound, and how long opening takes. */
+  opens: [number, number][];
+  warn: number;
+  ramp: number;
+  /** How far the lake drops each time. */
+  drops: number[];
+  /** How far away the current is felt, how strong it is at the gate, and how much is left while boosting. */
+  reach: number;
+  pull: number;
+  boostGrip: number;
+  /** How far the surface sinks at the gate. */
+  dip: number;
 }
 
 export interface GameConfig {
@@ -368,7 +398,7 @@ export interface Strike { id: number; by: number; x: number; z: number; left: nu
 export interface Crate { id: number; x: number; z: number; item: ItemType; /** Seconds until it returns. 0 when it is there. */ returnsIn: number; taken: number; /** Seconds until a rare crate goes under. Only crates of the supply ship have this. */ left?: number }
 
 /** What did the damage. */
-export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire' | 'gun' | 'rocket' | 'wreck' | 'ice' | 'icefall';
+export type Cause = 'cannon' | 'ram' | 'surfacing' | 'torpedo' | 'mine' | 'harpoon' | 'shockwave' | 'mortar' | 'whirlpool' | 'wave' | 'blast' | 'fire' | 'gun' | 'rocket' | 'wreck' | 'ice' | 'icefall' | 'dam';
 
 export type SurfaceReason = 'released' | 'timeUp' | 'shallow' | 'shockwave';
 export type DiveDeniedReason = 'cooldown' | 'shallow' | 'airborne';

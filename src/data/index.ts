@@ -12,6 +12,7 @@ import fire from './fire.json';
 import harbour from './map-harbour.json';
 import ice from './map-ice.json';
 import oil from './map-oil.json';
+import dam from './map-dam.json';
 import type { BoatType, GameConfig, ItemType, MapConfig } from '../core/types';
 
 export type BotStyleName = keyof typeof bots.styles;
@@ -50,8 +51,8 @@ export interface Captain {
 export const ROSTER = roster as readonly Captain[];
 export const TEAMS = [{ name: 'Blue', color: '#2f8fe0' }, { name: 'Red', color: '#d5392f' }] as const;
 
-export const MAPS = { harbour, ice, oil } as Record<MapId, MapConfig>;
-export type MapId = 'harbour' | 'ice' | 'oil';
+export const MAPS = { harbour, ice, oil, dam } as unknown as Record<MapId, MapConfig>;
+export type MapId = 'harbour' | 'ice' | 'oil' | 'dam';
 
 /** A fresh copy, so live tuning never changes the originals. */
 export function loadGameConfig(map: MapId = 'harbour'): GameConfig {

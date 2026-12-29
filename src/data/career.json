@@ -53,7 +53,8 @@
       { "id": "rig", "text": "Oil field: blow up 2 rigs", "need": 2, "on": "break", "kind": "rig" },
       { "id": "storm", "text": "Finish 2 matches in a night storm", "need": 2, "on": "match", "weather": "storm" },
       { "id": "win", "text": "Win a match", "need": 1, "on": "win" },
-      { "id": "capture", "text": "Win a Capture match", "need": 1, "on": "win", "mode": "zones" }
+      { "id": "capture", "text": "Win a Capture match", "need": 1, "on": "win", "mode": "zones" },
+      { "id": "edge", "text": "The Dam: sink someone over the edge", "need": 1, "on": "sink", "cause": ["dam"] }
     ]
   ]
 }

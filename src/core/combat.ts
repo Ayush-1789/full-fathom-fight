@@ -419,6 +419,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
         return false;
       }
       // Shells skim through small crests, so waves give cover but do not eat every shot.
+      if (w.overDam(s.z) && s.y < sea) return false;
       if (s.left <= 0 || s.y < sea - 1) {
         events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotSplash' });
         if (!s.lit) ignite(w, s.x, s.z, 0.6, s.by, events);
@@ -442,6 +443,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
         hurt(w, hit, torpedo.damage, t.by, 'torpedo', events);
         return false;
       }
+      if (w.overDam(t.z)) return false;
       if (t.left <= 0 || w.depthAt(t.x, t.z) < torpedo.minDepth || hitsObstacle(map, t.x, t.z, 0, 'divers') || legAt(w, t.x, t.z) || hitsSupply(w, t.x, t.z)) {
         events.push({ boat: t.by, x: t.x, z: t.z, type: 'explode', kind: 'torpedo' });
         damagePieces(w, t.x, t.z, 3, torpedo.damage, t.by, events);

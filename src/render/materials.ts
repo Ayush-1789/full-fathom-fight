@@ -59,11 +59,14 @@ const COVER = {
 /** Level of the water, shared by everything that looks wet or drowned. */
 export const tide = { value: 0 };
 
-/** Hides things under water by how much water you look through. Needs a world position, uTide and uNight. */
+/** South of this line, what lies below the level of the water is under water. Behind the dam it is not. */
+export const dry = { value: 1e6 };
+
+/** Hides things under water by how much water you look through. Needs a world position, uTide, uDry and uNight. */
 export const underwater = (position: string) => `#include <fog_fragment>
   // Starts below the wave troughs, so nothing above the water gets fogged.
   float sunk = uTide - 1.3 - ${position}.y;
-  if (sunk > 0.) {
+  if (sunk > 0. && ${position}.z < uDry) {
     float seen = length(${position} - cameraPosition) * sunk / max(cameraPosition.y - ${position}.y, .1);
     gl_FragColor.rgb = mix(vec3(.010, .058, .068) * (1. - uNight * .85), gl_FragColor.rgb, exp(-seen * .16));
   }`;
@@ -80,6 +83,7 @@ export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4
   m.onBeforeCompile = (s) => {
     s.uniforms.uFocus = focus;
     s.uniforms.uTide = tide;
+    s.uniforms.uDry = dry;
     s.uniforms.uNight = mood.uNight;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOut;')
@@ -90,7 +94,7 @@ export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4
         #endif
         vOut = (modelMatrix * outP).xyz;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vOut; uniform vec3 uFocus; uniform float uTide, uNight;\n' + GRIME)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vOut; uniform vec3 uFocus; uniform float uTide, uNight, uDry;\n' + GRIME)
       .replace('#include <map_fragment>', `
         vec3 sight = uFocus - cameraPosition;
         float along = dot(vOut - cameraPosition, sight) / dot(sight, sight);

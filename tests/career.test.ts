@@ -98,7 +98,7 @@ describe('challenges', () => {
   it('can each be reached by playing, count once and start again the next day', () => {
     const own = { ...at, boat: 0 };
     const act: Record<string, (c: Career) => void> = {
-      sink: (c) => { for (const cause of ['cannon', 'ram', 'surfacing', 'torpedo'] as const) c.onEvent({ ...at, type: 'sink', boat: 1, by: 0, cause }, 0, names); },
+      sink: (c) => { for (const cause of ['cannon', 'ram', 'surfacing', 'torpedo', 'dam'] as const) c.onEvent({ ...at, type: 'sink', boat: 1, by: 0, cause }, 0, names); },
       hit: (c) => { for (const cause of ['cannon', 'mine', 'mortar', 'icefall'] as const) c.onEvent({ ...at, type: 'hit', boat: 1, by: 0, amount: 1, cause, y: 0 }, 0, names); },
       damage: (c) => { c.onEvent(hit(1, 0, 50, 'ram'), 0, names); },
       streak: (c) => { c.onEvent({ ...own, type: 'streak', count: 3 }, 0, names); },
