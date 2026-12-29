@@ -143,7 +143,7 @@ export class Client {
     this.seen = { received: match?.received ?? 0, lost: match?.lost ?? 0, at: now };
     const sorted = this.pings.splice(0).sort((a, b) => a - b), ping = sorted[Math.floor(sorted.length / 2)] ?? null;
     const loss = got + gone ? gone / (got + gone) : 0;
-    this.quality = { ping, loss, grade: ping === null || ping > 180 || loss > 0.12 ? 'poor' : ping > 80 || loss > 0.04 ? 'fair' : 'good' };
+    this.quality = { ping, loss, grade: ping === null || ping > 250 || loss > 0.12 ? 'poor' : ping > 150 || loss > 0.04 ? 'fair' : 'good' };
   }
 
   private end(why: string): void {
