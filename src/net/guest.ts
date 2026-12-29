@@ -209,7 +209,7 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
       const o = this.rivals.get(b.id);
       if (o) { o.before = o.now; o.now = b; }
     }
-    sea.shots = []; sea.torpedoes = []; sea.mines = []; sea.harpoons = []; sea.tethers = []; sea.strikes = []; sea.fires = []; sea.swells = []; sea.crates = [];
+    sea.shots = []; sea.torpedoes = []; sea.mines = []; sea.harpoons = []; sea.tethers = []; sea.strikes = []; sea.fires = []; sea.slicks = []; sea.swells = []; sea.crates = [];
     for (const e of events) if (e.type === 'break') this.rammed.set(sea.pieces.findIndex((p) => p.id === e.piece), sea.time);
     this.mine = sea.boats[0]!;
     // Being sunk is for the host to say.
@@ -280,6 +280,7 @@ export class GuestSession implements Pick<LocalSession, 'tape'> {
     if (l.mines) w.mines = l.mines;
     if (l.crates) w.crates = l.crates;
     if (l.fires) w.fires = l.fires;
+    if (l.oil) w.slicks = l.oil.map(([id, x, z, radius]) => ({ id: id!, x: x!, z: z!, radius: radius!, left: Infinity, by: -1, heat: 0 }));
     if (!l.pieces) return;
     w.pieces.forEach((p, at) => {
       const n = l.pieces!.find((o) => o.at === at), rules = w.config.breaks[p.kind]!;

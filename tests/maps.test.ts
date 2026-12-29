@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hitsObstacle } from '../src/core/collide';
 import { aimTall } from '../src/core/combat';
+import { ignite } from '../src/core/oil';
 import { damagePieces } from '../src/core/scenery';
 import { waterDepth } from '../src/core/terrain';
 import { IDLE_INPUT, type BoatInput, type GameEvent } from '../src/core/types';
@@ -242,7 +243,9 @@ describe('oil rigs', () => {
     expect(near.health).toBeLessThan(75);
     expect(far.health).toBe(100);
     expect(w.fires.length).toBeGreaterThan(0);
-    expect(hitsObstacle(w.config.map, rig.o.x, rig.o.z, 0, 'boats')).toBe(false);
+    // Its wreck stays in the way of boats and divers, but there is more room beside it.
+    for (const who of ['boats', 'divers', 'shots'] as const) expect(hitsObstacle(w.config.map, rig.o.x, rig.o.z, 0, who)).toBe(true);
+    expect(hitsObstacle(w.config.map, rig.o.x + 9, rig.o.z, 0, 'boats')).toBe(false);
   });
 
   it('can be blown up with three hits from 90 m, at full speed, before the boat is in the blast', () => {
@@ -273,13 +276,91 @@ describe('oil rigs', () => {
     const w = start('oil');
     piece(w, 'rigC').state = 'broken';
     w.refreshObstacles();
-    expect(w.config.map.obstacles).toHaveLength(MAPS.oil.obstacles.length - 1);
+    expect(w.config.map.obstacles).toHaveLength(MAPS.oil.obstacles.length);
+    expect(w.config.map.obstacles.at(-1)!.id).toBe('rigC-wreck');
     w.startMatch();
     expect(w.config.map.obstacles).toHaveLength(MAPS.oil.obstacles.length);
+    expect(w.config.map.obstacles.some((o) => o.id.endsWith('wreck'))).toBe(false);
     w.setPlace(MAPS.harbour, 'day');
     w.startMatch();
     // Without the six containers that have not fallen yet.
     expect(w.config.map.obstacles).toHaveLength(MAPS.harbour.obstacles.length - 6);
+  });
+});
+
+describe('oil on the water', () => {
+  const shoot = (w: World, x: number, z: number, by = 0) => w.shots.push({ id: 900 + w.tick, by, x, y: 0.5, z, vx: 0, vy: -20, vz: 0, left: 40, damage: 15 });
+  /** Barge b5 lies 26 m from rigD. */
+  const leaking = (seconds: number) => {
+    const w = start('oil'), barge = piece(w, 'b5'), events: GameEvent[] = [];
+    damagePieces(w, barge.o.x, barge.o.z, 0, 15, 0, events);
+    events.push(...run(w, seconds));
+    return { w, barge, rig: piece(w, 'rigD'), events };
+  };
+
+  it('runs out of a barge after one hit, towards the next rig, and does no harm yet', () => {
+    const { w, barge, rig, events } = leaking(3.5);
+    expect(events.filter((e) => e.type === 'leak')).toHaveLength(1);
+    expect(barge.state).toBe('whole');
+    expect(w.slicks.length).toBeGreaterThan(3);
+    const last = w.slicks.at(-1)!;
+    expect(Math.hypot(last.x - rig.o.x, last.z - rig.o.z)).toBeLessThan(16);
+    const b = w.addBoat(1, 'balanced', { x: w.slicks[2]!.x, z: w.slicks[2]!.z, heading: 0 });
+    b.safeFor = 0;
+    run(w, 1);
+    expect(b.health).toBe(100);
+    expect(w.fires).toHaveLength(0);
+  });
+
+  it('burns from end to end after one shot, blows up the barge and then the rig, and whoever lit it is to blame', () => {
+    const { w, barge, rig } = leaking(3.5), first = w.slicks[1]!;
+    w.addBoat(3, 'balanced', { x: -100, z: -120, heading: 0 });
+    shoot(w, first.x, first.z, 3);
+    const lit = run(w, 0.3);
+    expect(lit.filter((e) => e.type === 'ignite')).toMatchObject([{ boat: 3 }]);
+    expect(w.slicks.length).toBeGreaterThan(0);
+    run(w, 2.2);
+    expect(w.slicks).toHaveLength(0);
+    const rest = run(w, 10);
+    expect(barge.state).toBe('broken');
+    expect(rig.state).toBe('broken');
+    expect(rest.filter((e) => e.type === 'break' && e.kind === 'rig')).toMatchObject([{ boat: 3 }]);
+  });
+
+  it('is lit by a shell flying low over it, but not right in front of the boat that fires', () => {
+    for (const [away, burns] of [[20, true], [4, false]] as const) {
+      const w = start('oil');
+      const b = w.addBoat(0, 'balanced', { x: 0, z: 4, heading: 0 });
+      w.slicks.push({ id: 900, x: 0, z: 4 + away, radius: 3.3, left: 40, by: -1, heat: 0 });
+      b.safeFor = 0;
+      const events = run(w, 0.4, { 0: { fire: true } });
+      expect([away, events.some((e) => e.type === 'ignite')]).toEqual([away, burns]);
+    }
+  });
+
+  it('burns for about 20 seconds, and dries up unlit after a while', () => {
+    const { w } = leaking(3.5);
+    ignite(w, w.slicks[0]!.x, w.slicks[0]!.z, 1, 0, []);
+    const small = () => w.fires.filter((f) => f.radius < 5).length;
+    run(w, 18);
+    expect(small()).toBeGreaterThan(0);
+    run(w, 7);
+    expect(small()).toBe(0);
+    const other = leaking(3.5).w;
+    run(other, 47);
+    expect(other.slicks).toHaveLength(0);
+  });
+
+  it('needs three hits in a row to blow up a barge without waiting', () => {
+    const w = start('oil'), { o } = piece(w, 'b5');
+    for (const state of ['whole', 'whole', 'broken']) { damagePieces(w, o.x, o.z, 0, 15, 0, []); expect(piece(w, 'b5').state).toBe(state); }
+  });
+
+  it('leaks again when the barge is back', () => {
+    const { w, barge } = leaking(1);
+    damagePieces(w, barge.o.x, barge.o.z, 0, 60, 0, []);
+    run(w, 40);
+    expect([barge.state, barge.flow, barge.spilt]).toEqual(['whole', undefined, 0]);
   });
 });
 

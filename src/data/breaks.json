@@ -2,8 +2,8 @@
   "floe":  { "health": 28, "ram": 11, "slow": 0.8, "cost": 6, "returnAfter": 40 },
   "berg":  { "health": 30, "aimed": 90, "fuse": 1.4, "fall": 45, "calve": { "reach": 7, "radius": 9, "wave": { "radius": 32, "speed": 30, "shove": 15, "lift": 7 } } },
   "wall":  { "health": 30, "aimed": 90, "fuse": 1.4, "fall": 45, "calve": { "reach": 6, "radius": 9, "wave": { "radius": 32, "speed": 30, "shove": 15, "lift": 7 } }, "returnAfter": 40 },
-  "barge": { "health": 28, "returnAfter": 35, "blast": { "radius": 14, "damage": 38, "shove": 15, "lift": 8 }, "fire": { "radius": 8, "time": 9 } },
-  "rig":   { "health": 45, "aimed": 90, "fuse": 2.5, "blast": { "radius": 27, "damage": 50, "shove": 20, "lift": 9 }, "fire": { "radius": 19, "time": 16 } },
+  "barge": { "health": 40, "leaks": true, "returnAfter": 35, "blast": { "radius": 14, "damage": 38, "shove": 15, "lift": 8 }, "fire": { "radius": 8, "time": 12 } },
+  "rig":   { "health": 45, "aimed": 90, "fuse": 2.5, "blast": { "radius": 27, "damage": 50, "shove": 20, "lift": 9 }, "wreck": 0.6, "fire": { "radius": 19, "time": 20 } },
   "pier":  { "health": 60, "fuse": 1.1, "legs": { "every": 5.6, "inset": 0.8, "radius": 0.65 }, "fall": 45 },
   "cargo": { "health": 45, "sheds": "container" },
   "container": { "health": 30, "hidden": true, "fuse": 1, "life": 28, "fall": 30 }

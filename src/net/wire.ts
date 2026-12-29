@@ -15,7 +15,7 @@ type Value = number | string | null;
 type Row = Value[];
 export interface PieceNews { at: number; state: 'whole' | 'fuse' | 'broken'; health: number; left: number; by: number; x: number; z: number; spent: boolean }
 /** Things that change now and then. Only what changed is sent. */
-export interface Lists { mines?: Mine[]; crates?: Crate[]; fires?: Fire[]; pieces?: PieceNews[] }
+export interface Lists { mines?: Mine[]; crates?: Crate[]; fires?: Fire[]; /** Number, place and size of each patch of oil. */ oil?: number[][]; pieces?: PieceNews[] }
 
 export type ToGuest =
   /** The first word of a server: the code of the room, or null when there is no such room or no place for one more. */
@@ -43,7 +43,7 @@ export type ToHost =
 
 /** Changes with every change to the numbers or messages, so an old page is told to reload. */
 export function versionOf(): string {
-  const text = `3${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
+  const text = `4${JSON.stringify(loadGameConfig())}${BOAT_KEYS.join()}`;
   let h = 7;
   for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
   return String(h >>> 0);
@@ -122,6 +122,7 @@ export class ListBook {
       mines: w.mines.map((m) => ({ ...m, x: round(m.x), z: round(m.z), age: round(m.age) })),
       crates: w.crates.map((c) => ({ ...c, x: round(c.x), z: round(c.z), returnsIn: c.returnsIn > 0 ? 1 : 0, ...(c.left === undefined ? {} : { left: round(c.left) }) })),
       fires: w.fires.map((f) => ({ ...f, x: round(f.x), z: round(f.z), left: round(f.left) })),
+      oil: w.slicks.map((s) => [s.id, round(s.x), round(s.z), s.radius]),
       pieces: w.pieces.flatMap((p, at) => (p.state === 'whole' && !p.spent && p.health === w.config.breaks[p.kind]!.health ? [] : [{ at, state: p.state, health: round(p.health), left: round(p.left), by: p.by, x: round(p.atX), z: round(p.atZ), spent: p.spent }])),
     };
   }

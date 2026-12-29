@@ -5,6 +5,7 @@ import { bandAt, CALM, eventHeight, planSea, seaState, type SeaPlan } from './ma
 import { isUnder, stepDive } from './dive';
 import { wrap } from './math';
 import { waterDepth } from './terrain';
+import type { Slick } from './oil';
 import { crush, makePieces, stepScenery, type Fire, type Piece, type Swell } from './scenery';
 import { smoothRoute, stepSupply, type Supply } from './supply';
 import { makeGuns, stepGuns, type Guns } from './guns';
@@ -39,6 +40,7 @@ export class World {
   weather: Weather = 'day';
   pieces: Piece[] = [];
   fires: Fire[] = [];
+  slicks: Slick[] = [];
   swells: Swell[] = [];
   guns: Guns | null = null;
   supply: Supply | null = null;
@@ -119,6 +121,12 @@ export class World {
   /** Broken things no longer stop boats and shots. */
   refreshObstacles(): void {
     this.config.map.obstacles = this.place.obstacles.filter((o) => !o.breaks || this.config.breaks[o.breaks]!.calve || this.pieces.some((p) => p.o === o && (p.state === 'whole' || (p.state === 'fuse' && !this.config.breaks[p.kind]!.hidden))));
+    for (const { o, kind, state } of this.pieces) {
+      const size = this.config.breaks[kind]!.wreck;
+      if (!size || state !== 'broken') continue;
+      const { breaks: _, ...rest } = o;
+      this.config.map.obstacles.push(rest.kind === 'box' ? { ...rest, id: `${o.id}-wreck`, hx: rest.hx * size, hz: rest.hz * size, diveUnder: false } : { ...rest, id: `${o.id}-wreck`, r: rest.r * size, diveUnder: false });
+    }
     if (this.supply && this.supply.down < 0) this.config.map.obstacles.push(this.supply.block);
   }
 
@@ -221,6 +229,7 @@ export class World {
     this.teamScore = [0, 0];
     this.pieces = makePieces(this);
     this.fires = [];
+    this.slicks = [];
     this.swells = [];
     this.supply = null;
     this.guns = makeGuns(this);

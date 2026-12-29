@@ -278,6 +278,18 @@ export class BotController implements Controller {
     });
   }
 
+  /** Oil in front of the guns with an enemy in it, or in more of the same oil, and no friend or itself. */
+  private oilShot(me: BoatState): boolean {
+    const { slicks, config: { combat, fire } } = this.world;
+    if (!slicks.length) return false;
+    const inOil = (b: { x: number; z: number }) => slicks.some((s) => Math.hypot(s.x - b.x, s.z - b.z) < s.radius + 2);
+    if (![...this.seen.values()].some(inOil) || this.world.boats.some((b) => (b.id === me.id || b.team === me.team) && !b.sunk && inOil(b))) return false;
+    return slicks.some((s) => {
+      const d = Math.hypot(s.x - me.x, s.z - me.z);
+      return d > fire.shotFrom + s.radius && d < combat.cannon.range && Math.abs(wrap(Math.atan2(s.x - me.x, s.z - me.z) - me.heading)) < (s.radius * 0.7) / d && this.clearLine(me, s);
+    });
+  }
+
   private clearLine(me: BoatState, to: { x: number; z: number }): boolean {
     const d = Math.hypot(to.x - me.x, to.z - me.z);
     for (let s = 6; s < d - 3; s += 5) {
@@ -349,7 +361,7 @@ export class BotController implements Controller {
       // People do not fire on every single beat.
       this.pauseFire = this.world.config.combat.cannon.reload + this.random() * 1.6 * (1.1 - this.settings.skill);
     }
-    if (!fire && canBeHit(me) && this.pauseFire <= 0 && me.reload <= 0 && (this.fuelShot(me) || this.shipShot(me))) { fire = true; this.pauseFire = 0.7; }
+    if (!fire && canBeHit(me) && this.pauseFire <= 0 && me.reload <= 0 && (this.fuelShot(me) || this.oilShot(me) || this.shipShot(me))) { fire = true; this.pauseFire = 0.7; }
     const item = this.useItem;
     this.useItem = false;
     return { steer, throttle, drift: this.drift && this.backFor <= 0, dive: this.diveFor > 0, fire, item };

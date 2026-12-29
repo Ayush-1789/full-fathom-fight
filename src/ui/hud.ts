@@ -161,6 +161,8 @@ export class Hud {
     if (e.type === 'supplyComes') this.say('Supply ship. Shoot it for rare weapons', 3);
     if (e.type === 'supplySunk' && e.boat >= 0) this.addRow(e.boat, 'sank the supply ship');
     if (e.type === 'gunsTaken' && e.boat !== this.me) this.addRow(e.boat, 'took the fort guns');
+    if (e.type === 'leak' && this.near(e, 55)) this.say(e.boat === this.me ? 'It is leaking oil. Shoot the oil to light it' : 'A barge is leaking oil', 2.2);
+    if (e.type === 'ignite' && e.boat !== this.me && this.near(e, 45)) this.say('The oil is burning. Get off it or dive', 1.8);
     if (e.type === 'fuse' && e.kind === 'rig' && this.world.boats.some((b) => b.id === this.me && Math.hypot(b.x - e.x, b.z - e.z) < 60)) this.say('The rig is about to blow. Get clear', 2.2);
     if (e.boat !== this.me) return;
     if (e.type === 'gunsTaken') this.say('The fort guns are yours. They fire when you fire', 2.8);

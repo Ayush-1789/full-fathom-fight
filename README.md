@@ -96,7 +96,7 @@ Each map can be played by day or in a night storm.
 | --- | --- |
 | Harbour | Stay in the ring by the fort for 3 seconds and its guns fire along with yours for 25 seconds. The pier falls when its legs are shot away, and hits divers below too. Hits on the freighter knock containers overboard, which float in the way for a while |
 | Ice bay | The widest map: open sea below a glacier, with a field of icebergs. Two cannon hits, from up to 90 m away, bring down the top of an iceberg or a piece of the glacier. It crushes what is below, divers too, and its wave throws every boat nearby. Ram a floe at 21 knots or more and it breaks, but that costs some hull, least for the heavy boat. Floes freeze over again after 40 seconds |
-| Oil field | A ring of water around two tank islands, with a canal between them. Fuel barges blow up when shot. Three cannon hits from up to 90 m away set off a rig: it sounds an alarm, then explodes, sinks and leaves burning oil. Divers are safe below the flames |
+| Oil field | A ring of water around two tank islands, with a canal between them. One hit makes a fuel barge leak oil towards the next rig or barge. Any shot or blast lights it, and the flames run along it, block the way for 20 seconds and set off what is at the end. Three cannon hits from up to 90 m away also set off a rig: it sounds an alarm, explodes and stays as a wreck for the rest of the match. Divers are safe below the flames |
 
 In a **night storm** the waves are higher, and boats more than 62 m away are hidden in the dark. Firing gives a boat away. So does the turning searchlight, which shows even divers.
 

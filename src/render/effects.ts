@@ -222,9 +222,16 @@ export class Effects {
         else this.particles.spawn({ look: Look.Smoke, x: px, y: y + 2 + Math.random() * 2, z: pz, vx: 1.5 + rnd(1), vy: 4 + Math.random() * 3, vz: 0.8 + rnd(1), size: size * 1.3, grow: 2.4, life: 2.4 + Math.random() * 1.8, alpha: 0.42, color: DARK, gravity: -0.6, drag: 0.5 });
       }
     };
-    for (const f of this.world.fires) flame(f.x, this.world.seaHeightAt(f.x, f.z), f.z, f.radius * 0.8, 1.15, Math.min(1, f.left / 2) * (14 + f.radius * 4));
+    // Many patches of burning oil share the same number of sparks, so phones keep up.
+    const { fires } = this.world, share = Math.min(1, 9 / Math.max(1, fires.length));
+    for (const f of fires) {
+      const small = f.radius < 5;
+      flame(f.x, this.world.seaHeightAt(f.x, f.z), f.z, f.radius * 0.8, small ? 1 : 1.15, Math.min(1, f.left / 2) * (small ? 24 * Math.max(share, 0.45) : 14 + f.radius * 4));
+    }
     for (const p of this.world.pieces) {
-      if (p.kind !== 'rig' || p.state === 'broken') continue;
+      if (p.kind !== 'rig') continue;
+      // A wreck keeps smoking.
+      if (p.state === 'broken') { flame(p.o.x, 2.5, p.o.z, 3, 1, 5); continue; }
       const hurt = 1 - p.health / this.world.config.breaks.rig!.health;
       if (p.state === 'fuse') flame(p.o.x, 9.5, p.o.z, 8, 1.7, 75);
       else if (hurt > 0.2) flame(p.o.x + 4, 10.8, p.o.z + 2, 2.2, 1.1, hurt * 26);
@@ -324,6 +331,13 @@ export class Effects {
           for (let i = 0; i < 6; i++) this.later.push({ left: i * 0.14, act: () => this.crumbs(o, 14) });
         }
         if (e.kind === 'pier') { this.dust(x, 2.6, z, 9, 22); this.addRing(x, z, 4, 11, 0.8, 0.5); }
+        break;
+      case 'leak':
+        this.burst(x, z, 0.5, 2, 4);
+        break;
+      case 'ignite':
+        for (let i = 0; i < 22; i++) this.particles.spawn({ look: Look.Fire, x: x + rnd(1.5), y: sea() + 0.4, z: z + rnd(1.5), vx: rnd(4), vy: 3 + Math.random() * 6, vz: rnd(4), size: 1.1, grow: 1.6, life: 0.4 + Math.random() * 0.4, color: FIRE, gravity: -2, drag: 1.4 });
+        this.flash(x, sea() + 2, z, 700);
         break;
       case 'crash':
         this.burst(x, z, 2.2, 7, 12, 0, 0, 2.4);

@@ -8,6 +8,7 @@ import match from './match.json';
 import bots from './bots.json';
 import roster from './roster.json';
 import breaks from './breaks.json';
+import fire from './fire.json';
 import harbour from './map-harbour.json';
 import ice from './map-ice.json';
 import oil from './map-oil.json';
@@ -54,5 +55,5 @@ export type MapId = 'harbour' | 'ice' | 'oil';
 
 /** A fresh copy, so live tuning never changes the originals. */
 export function loadGameConfig(map: MapId = 'harbour'): GameConfig {
-  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, match, breaks, fire: { damage: 5, every: 0.5 }, map: MAPS[map] })) as GameConfig;
+  return JSON.parse(JSON.stringify({ boats, dive, handling, sea, combat, match, breaks, fire, map: MAPS[map] })) as GameConfig;
 }

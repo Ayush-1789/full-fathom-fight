@@ -324,6 +324,8 @@ export class Sound {
         this.play('boom', 1.5, e.kind === 'rig' ? 0.5 : 0.8); this.play('explosion1', 1.3, e.kind === 'rig' ? 0.5 : 0.8); this.play('wreckage', 1, e.kind === 'rig' ? 0.5 : 0.9);
         this.tone(70, 22, e.kind === 'rig' ? 1.8 : 0.7, 1, 'sine');
         break;
+      case 'leak': this.play('bubble', 0.8, 0.5); this.play('hullHit2', 0.5, 0.6); break;
+      case 'ignite': this.whoosh(300, 2600, 0.7, 1); this.play('explosion1', 0.6, 1.3); this.tone(60, 34, 0.7, 0.6, 'sine'); break;
       case 'crash': this.play('splashBig', 1.4, 0.65); this.play('hullHit1', 0.8, 0.6); this.tone(75, 28, 0.5, 0.8, 'sine'); break;
       case 'gunFire': this.play('boom', 1.1, 0.95); this.tone(88, 28, 0.5, 0.9, 'sine'); this.tone(1300, 380, 1.1, 0.06, 'sine', 0.1); break;
       case 'gunsTaken': if (own) { this.tone(196, 196, 0.16, 0.2, 'sawtooth'); this.tone(294, 294, 0.4, 0.2, 'sawtooth', 0.14); } else this.horn(110, 1); break;

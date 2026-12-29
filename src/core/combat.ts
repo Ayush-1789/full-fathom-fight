@@ -4,6 +4,7 @@ import { hitsObstacle, hullDistance, obstacleAt } from './collide';
 import { clamp, lerp, seededRandom, wrap } from './math';
 import type { BoatInput, BoatState, Cause, Crate, GameEvent, ItemType, Mine, Shot, Torpedo } from './types';
 import { fireGuns } from './guns';
+import { ignite } from './oil';
 import { damagePieces, legAt, type Piece } from './scenery';
 import { hitsSupply } from './supply';
 import type { World } from './world';
@@ -402,9 +403,14 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
         if (!canBeHit(b) || !w.foe(s.by, b) || s.y < b.y - 0.9 || s.y > b.y + 2.4) continue;
         if (hullDistance(b, s.x, s.z, h) > h.hullRadius + cannon.hitRadius) continue;
         hurt(w, b, s.damage, s.by, 'cannon', events);
+        if (!s.lit) ignite(w, s.x, s.z, 0.6, s.by, events);
         return false;
       }
       const sea = w.seaHeightAt(s.x, s.z);
+      if (w.slicks.length && !s.lit && s.y < sea + w.config.fire.shotHeight) {
+        const from = w.boats.find((b) => b.id === s.by);
+        if (!from || Math.hypot(from.x - s.x, from.z - s.z) > w.config.fire.shotFrom) s.lit = ignite(w, s.x, s.z, 0, s.by, events);
+      }
       const mine = s.y < sea + 2.2 && w.mines.find((m) => Math.hypot(m.x - s.x, m.z - s.z) < mines.shotRadius);
       if (mine) { explodeMine(w, mine, events); return false; }
       if (w.groundAt(s.x, s.z) > s.y || stops(s) || (s.y < 4 && legAt(w, s.x, s.z))) {
@@ -415,6 +421,7 @@ export function stepProjectiles(w: World, dt: number, events: GameEvent[]): void
       // Shells skim through small crests, so waves give cover but do not eat every shot.
       if (s.left <= 0 || s.y < sea - 1) {
         events.push({ boat: s.by, x: s.x, z: s.z, type: 'shotSplash' });
+        if (!s.lit) ignite(w, s.x, s.z, 0.6, s.by, events);
         return false;
       }
     }

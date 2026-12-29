@@ -1,0 +1,5 @@
+{
+  "damage": 5, "every": 0.5,
+  "burn": 20, "catchAfter": 0.22, "heat": 9, "shotHeight": 2.6, "shotFrom": 8,
+  "leak": { "reach": 46, "drift": 26, "speed": 11, "spacing": 3.4, "radius": 3.3, "life": 45, "wobble": 2.2 }
+}

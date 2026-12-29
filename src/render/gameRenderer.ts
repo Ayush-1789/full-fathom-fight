@@ -16,6 +16,7 @@ import { Bay } from './bay';
 import { focus } from './materials';
 import { loadSky, makeHills, skyTime } from './sky';
 import { SupplyShip } from './supplyShip';
+import { OilFilm } from './oilFilm';
 import { FIELD_HALF, Water } from './water';
 import { Weather } from './weather';
 
@@ -52,6 +53,7 @@ export class GameRenderer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly foam: FoamField;
+  private readonly film = new OilFilm(FIELD_HALF);
   private readonly levels: typeof QUALITY | typeof PHONE_QUALITY;
   private readonly water: Water;
   /** One for each map that has been shown. */
@@ -253,7 +255,8 @@ export class GameRenderer {
     skyTime.value = time;
     const { lamp } = this.world.config.map, { storm } = this.world.config.match;
     this.water.beam(lamp.x, lamp.z, this.world.beamAngle(time), this.weather.storm ? 1 : 0, storm.beamWidth, storm.beamReach);
-    this.water.fires(this.world.fires);
+    this.film.update(dt, this.world.slicks, this.world.fires);
+    this.water.film(this.film);
     focus.value.set(b.x, b.y + 0.5, b.z);
     if (time > this.shadowsAt) { this.shadowsAt = Infinity; this.shadowsDue = 1; }
     if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }

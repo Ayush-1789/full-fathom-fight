@@ -119,6 +119,10 @@ export interface BreakConfig {
   blast?: { radius: number; damage: number; shove: number; lift: number };
   /** Burning oil left on the water. */
   fire?: { radius: number; time: number };
+  /** After the first hit it loses oil, which drifts towards the next thing that can blow up. */
+  leaks?: boolean;
+  /** What stays in the way for the rest of the match, as a share of its size. */
+  wreck?: number;
   /** Legs under a deck, which shots and torpedoes can hit. */
   legs?: { every: number; inset: number; radius: number };
   /** Damage to everyone below when it comes down, divers too. */
@@ -254,8 +258,17 @@ export interface GameConfig {
   combat: CombatConfig;
   match: MatchConfig;
   breaks: Record<string, BreakConfig>;
-  /** Burning oil hurts this much, every so many seconds. */
-  fire: { damage: number; every: number };
+  /**
+   * Burning oil hurts this much, every so many seconds. A patch burns for `burn` seconds, lights the next one
+   * after `catchAfter`, and takes `heat` health a second off barges and rigs beside it.
+   */
+  fire: {
+    damage: number; every: number; burn: number; catchAfter: number; heat: number;
+    /** Shells this low over oil light it, but not this close to the boat that fired. */
+    shotHeight: number; shotFrom: number;
+    /** How far a barge's oil finds the next target, how far it drifts without one, and the patches it is made of. */
+    leak: { reach: number; drift: number; speed: number; spacing: number; radius: number; life: number; wobble: number };
+  };
   map: MapConfig;
 }
 
@@ -344,7 +357,7 @@ export interface BoatState {
   streak: number;
 }
 
-export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number; damage: number }
+export interface Shot { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number; damage: number; /** It has set oil on fire. */ lit?: boolean }
 export interface Torpedo { id: number; by: number; x: number; z: number; heading: number; left: number }
 export interface Mine { id: number; by: number; x: number; z: number; age: number }
 export interface Harpoon { id: number; by: number; x: number; y: number; z: number; heading: number; left: number }
@@ -401,6 +414,9 @@ export type GameEvent = { boat: number; x: number; z: number } & (
   | { type: 'crash'; piece: string }
   | { type: 'break'; piece: string; kind: string }
   | { type: 'mend'; piece: string }
+  | { type: 'leak'; piece: string }
+  /** Oil on the water starts to burn. */
+  | { type: 'ignite' }
   // Fort guns and the supply ship. `boat` took them, fired them or sank it.
   | { type: 'gunsTaken' }
   | { type: 'gunsLost' }

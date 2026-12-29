@@ -3,6 +3,7 @@ import { clamp, lerp, seededRandom, smoothstep } from '../core/math';
 import { waterDepth } from '../core/terrain';
 import type { MapConfig, MatchConfig, SeaConfig, SeaState } from '../core/types';
 import { tide } from './materials';
+import type { OilFilm } from './oilFilm';
 import { SKY_GLSL, skyUniforms } from './sky';
 
 /** Half the width of the area covered by the depth and foam textures. */
@@ -14,8 +15,6 @@ const SHADOWS = 4;
 const MARKS = 10;
 /** Circles of the zones that teams fight over, and of the post for the fort guns. */
 const ZONES = 4;
-/** Patches of burning oil that light up the water. */
-const FIRES = 6;
 
 export interface Shadow { x: number; z: number; heading: number; strength: number; size: number }
 
@@ -177,7 +176,7 @@ export class Water {
       transparent: true,
       // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 400,
-      defines: { FIRES, WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS, ZONES },
+      defines: { WAVES: n, RINGS: MAX_RINGS, SHADOWS, MARKS, ZONES },
       uniforms: {
         uTime: { value: 0 },
         uWaveA: { value: sea.waves.map(() => new THREE.Vector4()) },
@@ -199,7 +198,7 @@ export class Water {
         uMarks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
         // Searchlight: place, angle, strength, then half its width and its reach.
         uBeam: { value: new THREE.Vector4() }, uBeamB: { value: new THREE.Vector2(0.17, 135) },
-        uFires: { value: Array.from({ length: FIRES }, () => new THREE.Vector4()) },
+        uOil: { value: null }, uOily: { value: 0 },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
       },
       vertexShader: `
@@ -236,7 +235,7 @@ export class Water {
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
         uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
-        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam, uFires[FIRES]; uniform vec2 uBeamB;
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil; uniform float uOily; uniform vec2 uBeamB;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
         vec2 slope(vec2 uv){ return texture2D(uRipple, uv).rg; }
@@ -256,6 +255,16 @@ export class Water {
                  + slope(p.yx / 11.3 + vec2(-.031, .024) * uTime) * .26
                  + slope(p / 4.1 + vec2(.055, .061) * uTime) * .20 * (1. - smoothstep(20., 90., dist));
           r *= gust * (1. - .55 * smoothstep(60., 420., dist));
+          // Oil on the water. The edge is torn by the same noise as the foam. Oil calms the ripples.
+          float burning = 0., oily = 0.;
+          vec3 film = vec3(0.);
+          if (uOily > 0.) {
+            film = texture2D(uOil, uv + (r * .5 + (soft - .5) * .8) * 2.2 / uHalf).rgb;
+            float torn = texture2D(uFoamMap, p / 13.).r * .5;
+            oily = smoothstep(.10 + torn * .4, .36 + torn * .4, film.r);
+            burning = smoothstep(.12 + torn * .4, .42 + torn * .4, film.g);
+            r *= 1. - .82 * oily;
+          }
           vec3 N = normalize(vec3(vNormalW.x / vNormalW.y - r.x, 1., vNormalW.z / vNormalW.y - r.y));
 
           // Mirror of the sky, stronger at low angles.
@@ -282,14 +291,7 @@ export class Water {
             float off = abs(mod(atan(lp.x, lp.y) - uBeam.z + 1.5707963, 3.1415927) - 1.5707963);
             warm += vec3(1., .86, .62) * uBeam.w * smoothstep(uBeamB.x * 1.25, uBeamB.x * .55, off) * smoothstep(uBeamB.y * 1.1, uBeamB.y * .55, ld) * smoothstep(2., 12., ld);
           }
-          float burning = 0.;
-          for (int i = 0; i < FIRES; i++) {
-            vec4 f = uFires[i];
-            if (f.w <= 0.) continue;
-            float fd = length(p - f.xy) / f.z;
-            burning = max(burning, f.w * smoothstep(1.05, .75, fd + (soft - .5) * .5));
-            warm += vec3(1.5, .52, .12) * f.w * exp(-fd * fd * .55) * (.75 + .25 * sin(uTime * 11. + p.x)) * mix(.25, 1., uNight);
-          }
+          warm += vec3(1.7, .58, .13) * film.b * (.75 + .25 * sin(uTime * 11. + p.x)) * mix(.25, 1., uNight);
           body *= light + warm * 1.7;
           vec3 col = mix(body, sky, mirror);
 
@@ -346,7 +348,7 @@ export class Water {
           col = mix(col, vec3(.10, .26, .28) * (light + warm), clamp(cover * .55, 0., .42));
           float lit = .42 + .75 * max(dot(N, normalize(vec3(uSunSky.x, .55, uSunSky.z))), 0.);
           vec3 white = vec3(.74, .77, .80) * lit * (.72 + .38 * mat) * shade * (light + warm);
-          col = mix(col, white, clamp(foam, 0., 1.) * .94);
+          col = mix(col, white, clamp(foam, 0., 1.) * .94 * (1. - .75 * oily));
 
           col *= 1. - hole * .5 * (1. - foam);
           if (uPath > 0.) {
@@ -359,6 +361,14 @@ export class Water {
             col = mix(col, vec3(1., .42, .10), mark * uPath * .4 * smoothstep(260., 90., dist));
           }
           // Oil film: dark, shiny, with fire licking over it.
+          if (oily > 0.) {
+            // Thin oil shines in the colours of a soap bubble at its edge and is almost black in the middle.
+            float thick = film.r * .9 + soft * .5 + dot(r, vec2(3.));
+            vec3 rainbow = .5 + .5 * cos(6.28318 * (vec3(0., .33, .67) + thick * 2.2));
+            col = mix(col, vec3(.006, .005, .006) + sky * (.03 + .16 * mirror), oily * .94);
+            float edge = smoothstep(.02, .4, oily) * smoothstep(1., .5, film.r);
+            col += rainbow * (sky * .30 + vec3(.05) * light + warm * .1 + vec3(.022) * uNight) * edge;
+          }
           if (burning > 0.) {
             float lick = texture2D(uFoamMap, p / 5.3 + vec2(uTime * .11, -uTime * .07)).r * texture2D(uFoamMap, p.yx / 8.1 - uTime * .05).r * 2.4;
             col = mix(col, vec3(.012, .010, .009) + sky * .05, burning * .8);
@@ -422,12 +432,11 @@ export class Water {
     u.uBeamB!.value.set(width, reach);
   }
 
-  fires(list: readonly { x: number; z: number; radius: number; left: number }[]): void {
-    const u = this.mesh.material.uniforms.uFires!.value as THREE.Vector4[];
-    for (let i = 0; i < FIRES; i++) {
-      const f = list[i];
-      u[i]!.set(f?.x ?? 0, f?.z ?? 0, f?.radius ?? 1, f ? Math.min(1, f.left / 2.5) : 0);
-    }
+  /** Oil and fire on the water. */
+  film(film: OilFilm): void {
+    const u = this.mesh.material.uniforms;
+    u.uOil!.value = film.texture;
+    u.uOily!.value = film.active ? 1 : 0;
   }
 
   setQuality(q: 'high' | 'low'): void {

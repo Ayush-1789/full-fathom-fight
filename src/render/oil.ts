@@ -84,7 +84,7 @@ function rigModel(): { model: THREE.Group; alarm: THREE.MeshStandardMaterial } {
   return { model, alarm: paint.alarm };
 }
 
-/** Stands, sounds its alarm, then tips over and goes under. */
+/** Stands, sounds its alarm, then tips over. Its deck and tower stay above the water as a wreck. */
 export function makeRig(o: ObstacleConfig & { rot: number }): PieceView {
   const { model, alarm } = rigModel();
   const object = new THREE.Group();
@@ -98,10 +98,12 @@ export function makeRig(o: ObstacleConfig & { rot: number }): PieceView {
       alarm.emissiveIntensity = p.state === 'fuse' ? (time * 6) % 1 < 0.5 ? 30 : 0.5 : Math.sin(time * 2.2) > 0.4 ? 5 : 0.6;
       if (p.state !== 'broken') { t = 0; object.visible = true; object.quaternion.identity(); object.position.y = 0; return; }
       t += dt;
-      const k = Math.min(1, t / 3.4);
-      object.quaternion.setFromAxisAngle(axis, k * k * 0.6);
-      object.position.y = -(Math.max(0, t - 0.35) ** 2) * 1.75;
-      object.visible = t < 5;
+      const k = Math.min(1, t / 3), down = Math.min(1, Math.max(0, t - 0.35) / 2.7);
+      // It hits the seabed, rocks back a little and lies still.
+      const rock = t > 3 ? Math.sin((t - 3) * 5) * 0.045 * Math.exp(-(t - 3) * 1.6) : 0;
+      object.quaternion.setFromAxisAngle(axis, k * k * 0.5 + rock);
+      object.position.y = -down * down * 9;
+      alarm.emissiveIntensity = t < 3 ? alarm.emissiveIntensity : 0;
     },
   };
 }

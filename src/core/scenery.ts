@@ -3,6 +3,7 @@ import { hurt, shove } from './combat';
 import { isUnder } from './dive';
 import type { BoatState, BreakConfig, GameEvent, ObstacleConfig } from './types';
 import { damageSupply } from './supply';
+import { ignite, stepOil } from './oil';
 import type { World } from './world';
 
 /** Something in the bay that can break: an ice floe, an iceberg, a fuel barge, an oil rig. */
@@ -21,6 +22,9 @@ export interface Piece {
   /** Where it comes down. Its own place, except for ice that falls from a berg or a glacier. */
   atX: number;
   atZ: number;
+  /** The way its oil drifts, and how many metres have run out. */
+  flow?: { x: number; z: number; length: number };
+  spilt: number;
 }
 
 /** Burning oil on the water. Divers pass under it. */
@@ -32,7 +36,7 @@ export interface Swell { x: number; z: number; front: number; kind: string; met:
 const rules = (w: World, p: Piece): BreakConfig => w.config.breaks[p.kind]!;
 
 export const makePieces = (w: World): Piece[] => w.place.obstacles.filter((o) => o.breaks)
-  .map((o) => ({ id: o.id, kind: o.breaks!, o, health: w.config.breaks[o.breaks!]!.health, state: w.config.breaks[o.breaks!]!.hidden ? 'broken' : 'whole', spent: false, left: Infinity, by: -1, atX: o.x, atZ: o.z }));
+  .map((o) => ({ id: o.id, kind: o.breaks!, o, health: w.config.breaks[o.breaks!]!.health, state: w.config.breaks[o.breaks!]!.hidden ? 'broken' : 'whole', spent: false, left: Infinity, by: -1, atX: o.x, atZ: o.z, spilt: 0 }));
 
 /** The leg of a pier at a point, for shots and torpedoes that go through below the deck. */
 export function legAt(w: World, x: number, z: number): Piece | undefined {
@@ -73,10 +77,11 @@ function fallOn(w: World, p: Piece, events: GameEvent[]): void {
 
 /** Damages whatever breakable things are within `r` of a point. */
 export function damagePieces(w: World, x: number, z: number, r: number, amount: number, by: number, events: GameEvent[]): void {
+  if (r > 0) ignite(w, x, z, r, by, events);
   for (const p of w.pieces) {
     if (p.state !== 'whole' || !touches(p.o, x, z, Math.max(r, 0.01))) continue;
     p.health -= amount;
-    if (p.health > 0) continue;
+    if (p.health > 0) { p.by = by; continue; }
     const { fuse, sheds, hidden } = rules(w, p);
     p.by = by;
     if (sheds) { p.health = rules(w, p).health; shed(w, sheds, x, z, by, events); continue; }
@@ -174,9 +179,12 @@ export function stepScenery(w: World, dt: number, events: GameEvent[]): void {
     if (!rules(w, p).calve && w.boats.some((b) => !b.sunk && touches(p.o, b.x, b.z, 7))) continue;
     p.state = 'whole';
     p.health = rules(w, p).health;
+    p.flow = undefined;
+    p.spilt = 0;
     w.refreshObstacles();
     events.push({ boat: -1, x: p.o.x, z: p.o.z, type: 'mend', piece: p.id });
   }
+  if (!w.over) stepOil(w, dt, events);
   const { damage, every } = w.config.fire;
   w.fires = w.fires.filter((f) => (f.left -= dt) > 0);
   for (const b of w.boats) {
