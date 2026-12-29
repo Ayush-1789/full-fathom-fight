@@ -12,8 +12,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <script type="module" crossorigin src="./assets/index-Di116xRa.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CsgllROh.css">
+    <script type="module" crossorigin src="./assets/index-awPTBLxO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C6PAVmk5.css">
   </head>
   <body data-mode="loading">
     <div id="game"></div>
@@ -65,7 +65,10 @@
         <div class="buttons"><button id="coach-skip" class="quiet">Skip step</button><button id="coach-fight">Fight</button><button id="coach-menu" class="quiet">Main menu</button></div>
       </div>
       <div id="radio"></div>
+      <div id="signal" hidden></div>
+      <div id="trouble" role="status" hidden></div>
       <div id="toast" role="status"></div>
+      <div id="hold"><span></span><div class="bar"><i></i></div></div>
       <div id="sunk"><div id="sunk-by"></div><div id="sunk-how"></div><div id="sunk-in"></div></div>
     </div>
 
@@ -81,10 +84,11 @@
       </dl>
       <div class="buttons">
         <button id="play">Fight</button>
+        <button id="friends-open" class="quiet">Play with friends</button>
         <button id="learn" class="quiet">Tutorial</button>
         <button id="title-controls" class="quiet">Controls</button>
       </div>
-      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span data-keys="newFight">New match</span><span data-keys="mute">Mute</span><span><kbd>Esc</kbd>Pause</span></p>
+      <p class="hint"><span id="tuning-hint"><kbd>T</kbd> Tuning</span><span data-keys="newFight">Hold for a new match</span><span data-keys="mute">Mute</span><span><kbd>Esc</kbd>Pause</span></p>
     </section>
 
     <section id="setup" class="screen">
@@ -99,10 +103,40 @@
       <div class="buttons"><button id="start">Start match</button><button id="setup-back" class="quiet">Back</button></div>
     </section>
 
+    <section id="friends" class="screen">
+      <h2>Play with friends</h2>
+      <label class="field">Your name <input id="friend-name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Captain" /></label>
+      <div class="ways">
+        <form id="friends-join"><label class="field">Code from your friend <input id="friend-code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" /></label><button>Join</button></form>
+        <div><p>Or open a room and invite up to seven friends. The match runs on your device, so the strongest one should host.</p><button id="friends-host" class="quiet">Host a match</button></div>
+      </div>
+      <p id="friends-note" role="status"></p>
+      <button id="friends-back" class="quiet">Back</button>
+    </section>
+
+    <section id="lobby" class="screen">
+      <div id="invite"><span>Join code</span><b id="lobby-code"></b><img id="lobby-qr" alt="QR code that opens the game with this code" /><button id="lobby-copy" class="quiet">Send link</button></div>
+      <div id="crew">
+        <h2>Lobby <small id="lobby-count"></small></h2>
+        <ul id="lobby-people"></ul>
+        <div id="lobby-boats" class="choices" role="group" aria-label="Your boat"></div>
+      </div>
+      <div id="plan">
+        <p id="lobby-rules"></p>
+        <div id="lobby-modes" class="choices" role="group" aria-label="Kind of match"></div>
+        <div id="lobby-maps" class="choices" role="group" aria-label="Map"></div>
+        <div id="lobby-weathers" class="choices" role="group" aria-label="Weather"></div>
+        <label id="lobby-fill"><input type="checkbox" id="lobby-bots" /> Bots fill the empty boats</label>
+        <p id="lobby-note" role="status"></p>
+        <div class="buttons"><button id="lobby-start">Start match</button><button id="lobby-leave" class="quiet">Leave</button></div>
+      </div>
+    </section>
+
     <section id="over" class="screen panel">
       <h2 id="over-title"></h2>
       <p id="over-line"></p>
       <table><thead><tr><th></th><th>Captain</th><th>Boat</th><th class="num">Sunk</th><th class="num">Lost</th></tr></thead><tbody id="over-rows"></tbody></table>
+      <p id="over-wait">The host can start another match.</p>
       <div class="buttons"><button id="rematch">Rematch</button><button id="over-boat" class="quiet">Change match</button><button id="over-menu" class="quiet">Main menu</button></div>
     </section>
 
@@ -121,10 +155,12 @@
     </section>
 
     <section id="pause" class="screen panel">
-      <h2>Paused</h2>
+      <h2 id="pause-title">Paused</h2>
+      <p id="pause-net"></p>
       <label>Music <input type="range" id="music-volume" min="0" max="1" step="0.05" /></label>
       <label>Sound effects <input type="range" id="effects-volume" min="0" max="1" step="0.05" /></label>
       <label>Radio voices <input type="range" id="voices-volume" min="0" max="1" step="0.05" /></label>
+      <label>Graphics <select id="graphics"><option value="auto">Automatic</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
       <label>Less camera shake <input type="checkbox" id="calm-camera" /></label>
       <label id="vibration-row">Vibration <input type="checkbox" id="vibration" /></label>
       <button id="resume">Keep going</button>
@@ -139,5 +175,20 @@
     <div id="rotate"><svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="2" /><path d="M9 3.5h6l-2-2M15 20.5H9l2 2" /></svg><p>Turn your phone sideways</p><small>Or tap to go full screen</small></div>
     <div id="enter"><b>Full Fathom Fight</b><p id="enter-note"></p><button id="enter-full">Play full screen</button><button id="enter-stay" class="quiet">Stay in the browser</button></div>
     <div id="loading">Loading</div>
+    <script>
+      // Says what is wrong when the game cannot start, instead of loading forever.
+      function startProblem(title, help) {
+        if (document.body.dataset.mode !== 'loading' || document.body.dataset.problem) return;
+        document.body.dataset.problem = 'yes';
+        var box = document.getElementById('loading'), p = document.createElement('p');
+        box.setAttribute('role', 'alert');
+        box.textContent = title;
+        p.textContent = help;
+        box.append(p);
+      }
+      addEventListener('error', function (e) {
+        if (e.target === window || e.target.tagName === 'SCRIPT') startProblem('The game could not start', 'Check your connection and reload the page. If that does not help, update your browser.');
+      }, true);
+    </script>
   </body>
 </html>
