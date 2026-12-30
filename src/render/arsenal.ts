@@ -3,7 +3,8 @@ import type { World } from '../core/world';
 import type { ItemType, Strike } from '../core/types';
 import type { Frame } from '../session/localSession';
 import { glow, texture } from './materials';
-import { Builder } from './shapes';
+import { Crowd } from './detail';
+import { Builder, join } from './shapes';
 
 const MAX_MINES = 90;
 const MAX_SHELLS = 60;
@@ -101,7 +102,7 @@ function mineGeometry(): THREE.BufferGeometry {
   return (b.build({ m: new THREE.Material() }).children[0] as THREE.Mesh).geometry;
 }
 
-function makeCrate(): THREE.Group {
+function makeCrate(): THREE.Mesh<THREE.BufferGeometry, THREE.Material>[] {
   const b = new Builder<'body' | 'frame' | 'strap' | 'float' | 'lamp'>(2);
   b.box('body', [1.5, 1, 1.5], { at: [0, 0.35, 0] });
   for (const x of [-0.76, 0.76]) for (const z of [-0.76, 0.76]) b.box('frame', [0.12, 1.12, 0.12], { at: [x, 0.35, z] });
@@ -109,13 +110,15 @@ function makeCrate(): THREE.Group {
   b.box('strap', [1.54, 0.16, 1.54], { at: [0, 0.36, 0] });
   for (const s of [-1, 1]) b.tube('float', 0.27, 2, { at: [s * 0.9, -0.12, 0], turn: [Math.PI / 2, 0, 0] }, 12);
   b.tube('frame', 0.03, 0.7, { at: [0.6, 1.2, 0.6] }, 6).box('lamp', [0.14, 0.14, 0.14], { at: [0.6, 1.6, 0.6] });
-  return b.build({
+  const crate = b.build({
     body: new THREE.MeshStandardMaterial({ color: '#4d5a45', roughness: 0.7, map: texture('container_side_diff', true), normalMap: texture('container_side_nor', false) }),
     frame: new THREE.MeshStandardMaterial({ color: '#1a1e21', roughness: 0.6, metalness: 0.4 }),
     strap: new THREE.MeshStandardMaterial({ color: '#d98a1c', roughness: 0.7 }),
     float: new THREE.MeshStandardMaterial({ color: '#22262a', roughness: 0.85 }),
     lamp: glow('#ffb545', 9),
   });
+  join(crate, ['frame', 'strap', 'float', 'lamp']);
+  return crate.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[];
 }
 
 /** Draws shells, torpedoes, mines and floating supply crates. */
@@ -128,7 +131,9 @@ export class Arsenal {
   private readonly gold = new THREE.Color('#ffb52a').multiplyScalar(2.2);
   private readonly plain = new THREE.Color('#ffd9a0').multiplyScalar(1.6);
   private readonly last = new THREE.Vector3();
-  private readonly crates: { body: THREE.Group; icon: THREE.Sprite; shown: number }[] = [];
+  private readonly crates: { body: THREE.Object3D; icon: THREE.Sprite; shown: number }[] = [];
+  private readonly boxes: Crowd[];
+  private readonly sight = new THREE.Frustum();
   private readonly icons = Object.fromEntries((Object.keys(ITEM_ICONS) as ItemType[]).map((i) => [i, iconTexture(i)])) as Record<ItemType, THREE.Texture>;
   private readonly harpoons = Array.from({ length: 4 }, () => makeHarpoon());
   private readonly bombs = Array.from({ length: 16 }, () => new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.7, 4, 10), glow('#ff5a24', 7)));
@@ -143,14 +148,16 @@ export class Arsenal {
   constructor(private readonly world: World) {
     for (const mesh of [this.shells, this.mines, this.mineLamps]) { mesh.frustumCulled = false; this.group.add(mesh); }
     this.group.add(...this.torpedoes, ...this.harpoons, ...this.bombs, ...this.ropes, ...this.shields);
-    const crate = makeCrate();
     for (let i = 0; i < world.config.map.crates.length + RARE_CRATES; i++) {
-      const body = crate.clone();
+      const body = new THREE.Object3D();
       const icon = new THREE.Sprite(new THREE.SpriteMaterial({ color: new THREE.Color('#ffd9a0').multiplyScalar(1.6), transparent: true, depthWrite: false, fog: false }));
       icon.renderOrder = 6;
-      this.group.add(body, icon);
+      this.group.add(icon);
       this.crates.push({ body, icon, shown: 1 });
     }
+    const all = this.crates.map((c) => c.body);
+    this.boxes = makeCrate().map((part) => new Crowd([part.geometry], part.material, all));
+    this.group.add(...this.boxes.map((c) => c.group));
     this.group.traverse((o) => { o.castShadow = false; });
   }
 
@@ -254,5 +261,7 @@ export class Arsenal {
       c.icon.material.map = this.icons[s.item];
       c.icon.material.opacity = Math.min(1, Math.max(0, (d - 5) / 8)) * Math.min(1, Math.max(0.0, ((rare ? 260 : 150) - d) / 40)) * (going && (f.time * 3) % 1 < 0.4 ? 0.25 : 1);
     });
+    this.sight.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const c of this.boxes) c.update(camera.position, this.sight, false);
   }
 }

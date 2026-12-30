@@ -4,6 +4,9 @@ import type { IslandConfig, MapConfig } from './types';
 function islandDepth(isle: IslandConfig, deep: number, x: number, z: number): number {
   const dx = x - isle.x;
   const dz = z - isle.z;
+  // Far outside its shelf there is no need to work it out. This runs hundreds of times per picture.
+  const wide = Math.max(isle.rx, isle.rz), far = wide * (1 + 1.6 * Math.abs(isle.wobble)) * (1 + isle.shelf / Math.min(isle.rx, isle.rz));
+  if (dx * dx + dz * dz > far * far) return deep;
   const c = Math.cos(isle.rot);
   const s = Math.sin(isle.rot);
   const lx = (dx * c - dz * s) / isle.rx;

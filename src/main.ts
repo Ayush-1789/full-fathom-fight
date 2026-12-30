@@ -82,10 +82,11 @@ const replay = new Replay();
 let sunkAt: { time: number; by: number } | null = null;
 // Bots fight behind the title until the player joins.
 skirmish.restart(true);
+const handheld = touch.on && Math.min(screen.width, screen.height) < 600;
 const renderer = makeRenderer();
 function makeRenderer(): GameRenderer {
   try {
-    return new GameRenderer(el('game'), world, PLAYER, touch.on && Math.min(screen.width, screen.height) < 600);
+    return new GameRenderer(el('game'), world, PLAYER, handheld);
   } catch (err) {
     startProblem('This browser cannot show 3D graphics', 'Turn on hardware acceleration in the browser settings and restart the browser, or try another browser. On an old computer, updating the graphics driver can help.');
     throw err;
@@ -122,10 +123,13 @@ const careerScreen = new CareerScreen(career, () => setOwnLook(packLook(career.l
 type Mode = 'loading' | 'title' | 'setup' | 'career' | 'friends' | 'lobby' | 'playing' | 'paused' | 'over';
 let mode: Mode = 'loading';
 
+/** How long a picture took lately while playing, in milliseconds. */
+let pace = 0;
 function setMode(next: Mode): void {
   mode = next;
   document.body.dataset.mode = mode;
   setShake();
+  if (mode === 'paused') text('frames', pace ? `${Math.round(1000 / pace)} fps, ${renderer.drawn}` : '');
   player.enabled = mode === 'playing';
   panel?.show(mode === 'playing' || mode === 'paused');
   sound.setPaused(mode !== 'playing' && mode !== 'over');
@@ -510,6 +514,10 @@ const graphics = el('graphics') as HTMLSelectElement, GRAPHICS = 'full-fathom-fi
 try { graphics.value = localStorage.getItem(GRAPHICS) ?? 'auto'; } catch { /* Automatic is fine. */ }
 if (!graphics.value) graphics.value = 'auto';
 renderer.setGraphics(graphics.value as Graphics);
+// Automatic starts where it ended last time, so a slow device does not stutter at the start of every visit.
+const LEVEL = 'full-fathom-fight-graphics-level';
+try { renderer.startAt(Number(localStorage.getItem(LEVEL) ?? 0)); } catch { /* Starts at the best. */ }
+renderer.onLevel = (level) => { try { localStorage.setItem(LEVEL, String(level)); } catch { /* Not saved. */ } };
 graphics.addEventListener('change', () => {
   renderer.setGraphics(graphics.value as Graphics);
   graphics.blur();
@@ -615,8 +623,12 @@ let last = performance.now();
 let wasCooling = false;
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  // Fast phone screens ask for 120 or more pictures a second. That only makes a phone hot, and a hot phone gets slow.
+  if (handheld && now - last < 10.5) return;
   const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
   last = now;
+  // Not in the first seconds, while things still load.
+  if (mode === 'playing' && world.matchTime > 4) pace += (dt * 1000 - pace) * (pace ? Math.min(1, dt / 4) : 1);
   holdToRestart(dt);
   // A match with friends goes on behind the pause menu.
   if (mode === 'loading' || (mode === 'paused' && !online.on)) return;

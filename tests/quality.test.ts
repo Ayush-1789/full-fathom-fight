@@ -35,9 +35,9 @@ describe('automatic graphics', () => {
     expect(q.level).toBe(0);
   });
 
-  it('try less and less often when the device cannot keep up', () => {
+  it('try only once in ten minutes when the device cannot keep up', () => {
     const q = new AutoQuality(4), changes = play(q, 600, (level) => (level === 0 ? 25 : 16.7));
-    expect(changes.length).toBeLessThan(14);
+    expect(changes).toEqual([1, 0, 1]);
     expect(q.level).toBe(1);
   });
 });

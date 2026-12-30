@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { seededRandom, smoothstep } from '../core/math';
 import { insideLake, waterDepth } from '../core/terrain';
 import type { IslandConfig, MapConfig, ObstacleConfig } from '../core/types';
-import { dry, outdoor, texture, tide, underwater } from './materials';
+import { Crowd, simpler, tiles } from './detail';
+import { dry, NOISE_GLSL, noiseMap, outdoor, texture, tide, underwater } from './materials';
 import { skyUniforms } from './sky';
 
 const hash = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -102,7 +103,7 @@ function makeMountains(map: MapConfig, half: number): THREE.BufferGeometry {
   return g;
 }
 
-export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
+export function makeTerrain(map: MapConfig, snow = false): THREE.Group {
   const step = map.basin ? 1.9 : 1.35, half = map.radius + 12, n = Math.ceil((half * 2) / step);
   const pos = new Float32Array((n + 1) ** 2 * 3);
   const index: number[] = [];
@@ -127,6 +128,7 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
     s.uniforms.uSnow = { value: snow ? 1 : 0 };
     s.uniforms.uAlp = { value: map.basin ? 1 : 0 };
     s.uniforms.uDry = dry;
+    s.uniforms.uNoise = noiseMap;
     s.uniforms.uRock = { value: texture('cliff_side_diff', true) };
     s.uniforms.uGrass = { value: texture('aerial_grass_rock_diff', true) };
     s.uniforms.uSand = { value: texture('coast_sand_rocks_02_diff', true) };
@@ -137,8 +139,8 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
       .replace('#include <common>', `#include <common>
         varying vec3 vWp; varying vec3 vWn; uniform sampler2D uRock, uGrass, uSand; uniform float uTide, uNight, uSnow, uAlp, uDry;
         vec3 sides(sampler2D t, vec3 p, vec3 w){ return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }
-        float th(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(th(i), th(i + vec2(1., 0.)), f.x), mix(th(i + vec2(0., 1.)), th(i + vec2(1., 1.)), f.x), f.y); }`)
+        ${NOISE_GLSL}
+        #define tn gn`)
       .replace('#include <map_fragment>', `
         // The gorge behind the dam is far below the water, but dry.
         float gy = vWp.z > uDry ? max(vWp.y, 0.) + 4. : vWp.y;
@@ -209,10 +211,14 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Mesh {
         vec3 grad = sign(det) * (dFdx(lum) * r1 + dFdy(lum) * r2);
         normal = normalize(abs(det) * normal - grad * (1. - smoothstep(.012, .055, grain)));`);
   };
-  const mesh = new THREE.Mesh(g, m);
-  mesh.receiveShadow = mesh.castShadow = true;
-  if (map.basin) mesh.add(new THREE.Mesh(makeMountains(map, half), m));
-  return mesh;
+  const group = new THREE.Group();
+  for (const part of tiles(g, 100, half)) {
+    const mesh = new THREE.Mesh(part, m);
+    mesh.receiveShadow = mesh.castShadow = true;
+    group.add(mesh);
+  }
+  if (map.basin) for (const part of tiles(makeMountains(map, half), 520, 1500)) group.add(new THREE.Mesh(part, m));
+  return group;
 }
 
 interface Model { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }
@@ -248,7 +254,7 @@ async function loadModel(name: string): Promise<Model | null> {
   }
 }
 
-export async function addRocks(group: THREE.Group, map: MapConfig, snow = false): Promise<void> {
+export async function addRocks(group: THREE.Group, map: MapConfig, snow = false): Promise<Crowd[]> {
   const ground = (x: number, z: number) => groundHeight(map, x, z);
   const names = ['namaqualand_cliff_02', 'namaqualand_cliff_01', 'namaqualand_boulder_02', 'rock_moss_set_01'] as const;
   const places: Record<string, THREE.Matrix4[]> = Object.fromEntries(names.map((n) => [n, []]));
@@ -320,27 +326,18 @@ export async function addRocks(group: THREE.Group, map: MapConfig, snow = false)
       put('namaqualand_boulder_02', o.x + Math.sin(a) * o.r * 0.74, -1.25 * s, o.z + Math.cos(a) * o.r * 0.74, random() * 6.3, s);
     }
   }
-  await Promise.all(names.map(async (name) => {
+  const crowds = await Promise.all(names.map(async (name) => {
     const m = await model(name);
-    if (!m || !places[name]!.length) return;
+    if (!m || !places[name]!.length) return null;
     // Sea rocks are already placed below the deepest trough.
     const atSea = (p: THREE.Matrix4) => map.obstacles.some((o) => o.kind === 'circle' && isRock(o) && Math.hypot(p.elements[12]! - o.x, p.elements[14]! - o.z) < o.r);
     const seated = places[name]!.filter((p) => atSea(p) || seat(m.geometry, p, ground));
-    // One mesh for each part of the bay, so rocks behind the camera are skipped.
-    const parts = new Map<string, THREE.Matrix4[]>();
-    for (const p of seated) {
-      const key = `${Math.floor(p.elements[12]! / 55)},${Math.floor(p.elements[14]! / 55)}`;
-      parts.set(key, [...(parts.get(key) ?? []), p]);
-    }
     const material = outdoor(m.material.clone(), 1.4, 0, snow ? 'snow' : 'plain');
     material.color.set(snow ? '#9aa6b4' : '#b5b2b0');
-    for (const [key, part] of parts) {
-      const mesh = new THREE.InstancedMesh(m.geometry, material, part.length);
-      mesh.name = `${name} ${key}`;
-      part.forEach((p, i) => mesh.setMatrixAt(i, p));
-      mesh.computeBoundingSphere();
-      mesh.castShadow = mesh.receiveShadow = true;
-      group.add(mesh);
-    }
+    // Most rocks are far away and only a few pixels tall.
+    const crowd = new Crowd([m.geometry, await simpler(m.geometry, 0.35), await simpler(m.geometry, 0.1)], material, seated, [38, 95]);
+    group.add(crowd.group);
+    return crowd;
   }));
+  return crowds.filter((c) => c !== null);
 }

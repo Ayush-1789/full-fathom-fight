@@ -6,6 +6,7 @@ import { clamp, wrap } from '../core/math';
 import type { DamConfig, GameEvent, MapConfig, ObstacleConfig } from '../core/types';
 import type { World } from '../core/world';
 import { makeBeam, makeFort, makeFortGun, makeFreighter, makeLighthouse, makeMast } from './buildings';
+import { Crowd, pick, simpler } from './detail';
 import { addRocks, groundHeight, makeTerrain, model } from './ground';
 import { makeBerg, makeFloe, makeGlacier, makeStation, makeWall } from './ice';
 import { glow } from './materials';
@@ -37,6 +38,12 @@ export class Bay {
   /** The point the fort fired at last. */
   private shotAt: { x: number; z: number; time: number } | null = null;
   private dam: DamView | null = null;
+  /** Rocks and buoys. */
+  private readonly crowds: Crowd[] = [];
+  /** Meshes with a simpler shape for the distance. */
+  private readonly fading: THREE.Mesh[] = [];
+  private readonly sight = new THREE.Frustum();
+  private readonly lens = new THREE.Matrix4();
   private readonly beacons = glow('#ff2a1a', 6);
   readonly ready: Promise<unknown>;
 
@@ -48,7 +55,9 @@ export class Bay {
     if (map.id === 'oil') this.oil();
     if (map.dam) this.lake(map.dam);
     for (const o of map.obstacles) if (o.breaks) this.piece(o);
-    this.ready = Promise.all([addRocks(this.group, map, snow), this.addBuoys()]);
+    this.ready = Promise.all([addRocks(this.group, map, snow).then((c) => { this.crowds.push(...c); }), this.addBuoys()]).then(() => {
+      this.group.traverse((o) => { if (o instanceof THREE.Mesh && o.userData.fades) this.fading.push(o); });
+    });
   }
 
   private stand(object: THREE.Object3D, x: number, y: number, z: number): void {
@@ -137,22 +146,24 @@ export class Bay {
   private async addBuoys(): Promise<void> {
     const m = await model('ocean_buoy');
     if (!m) return;
-    const lamp = new THREE.SphereGeometry(0.1, 8, 6);
+    const lamp = new THREE.SphereGeometry(0.1, 8, 6), far = await simpler(m.geometry, 0.15);
+    const buoys: THREE.Object3D[] = [];
     const count = 22, { radius, dam } = this.map;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       // On the lake they mark the line in front of the gates.
       const at = dam ? { x: (i - 10.5) * 13, z: dam.z - 27 } : { x: Math.sin(a) * (radius + 6), z: Math.cos(a) * (radius + 6) };
       if (dam && waterDepth(this.map, at.x, at.z) < 5) continue;
-      const buoy = new THREE.Group();
-      const body = new THREE.Mesh(m.geometry, m.material);
-      const light = new THREE.Mesh(lamp, this.beacons);
-      light.position.y = 1.82;
-      buoy.add(body, light);
+      const buoy = new THREE.Object3D();
       buoy.scale.setScalar(2);
+      buoys.push(buoy);
       const mark = this.float(buoy, at.x, at.z, -0.1, 1, a, 0, 0);
       mark.buoy = true;
     }
+    lamp.translate(0, 1.82, 0);
+    const crowds = [new Crowd([m.geometry, far], m.material, buoys, [32]), new Crowd([lamp], this.beacons, buoys)];
+    this.crowds.push(...crowds);
+    this.group.add(...crowds.map((c) => c.group));
   }
 
   private float(object: THREE.Object3D, x: number, z: number, y: number, ease: number, heading: number, pitch: number, roll: number): Floater {
@@ -185,7 +196,11 @@ export class Bay {
     }
   }
 
-  update(time: number, dt: number, eye: THREE.Vector3): void {
+  /** `all` shows everything in full detail, for the picture that shadows are made from. */
+  update(time: number, dt: number, camera: THREE.Camera, all: boolean): void {
+    const eye = camera.position;
+    this.sight.setFromProjectionMatrix(this.lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const m of this.fading) pick(m, eye, all);
     // The rules know this angle too: in a storm the beam shows hidden boats.
     if (this.beam) this.beam.rotation.y = this.world.beamAngle(time);
     if (this.dish) this.dish.rotation.y = time * 1.4;
@@ -194,9 +209,10 @@ export class Bay {
       // A buoy right in front of the camera would hide the boat.
       if (f.buoy) f.object.visible = Math.hypot(f.x - eye.x, f.z - eye.z) > 13;
       const h = this.world.seaHeightAt(f.x, f.z, time);
-      const e = 1.5;
-      const sx = (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;
-      const sz = (this.world.seaHeightAt(f.x, f.z + e, time) - h) / e;
+      // Nobody sees small things tilt from far away.
+      const e = 1.5, still = f.ease < 0.1 || Math.abs(f.x - eye.x) + Math.abs(f.z - eye.z) > 160;
+      const sx = still ? 0 : (this.world.seaHeightAt(f.x + e, f.z, time) - h) / e;
+      const sz = still ? 0 : (this.world.seaHeightAt(f.x, f.z + e, time) - h) / e;
       const s = Math.sin(f.heading), c = Math.cos(f.heading);
       const { level } = this.world.sea(time);
       f.object.position.set(f.x, f.y + (f.ease < 0.1 ? 0 : level) + (h - level) * f.ease, f.z);
@@ -208,6 +224,7 @@ export class Bay {
       mine.view.update(p, dt, time);
       if (mine.float) Object.assign(mine.float, { y: mine.view.y, ease: mine.view.ease, x: mine.view.x ?? mine.float.x, z: mine.view.z ?? mine.float.z });
     }
+    for (const c of this.crowds) c.update(eye, this.sight, all);
     this.aimGuns(time, dt);
     this.dam?.update(this.world.sea(time), time, dt);
   }

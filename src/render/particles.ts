@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { focus, mood } from './materials';
+import { focus, mood, NOISE_GLSL, noiseMap } from './materials';
 import { SUN_IN_SKY } from './sky';
 
 const MAX = 2600;
@@ -45,7 +45,7 @@ export class Particles {
       transparent: true, depthWrite: false,
       // Premultiplied, so mist can cover and sparks can glow in the same draw.
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { uSun: { value: SUN_IN_SKY }, uFocus: focus, uNight: mood.uNight, uFlash: mood.uFlash },
+      uniforms: { uSun: { value: SUN_IN_SKY }, uFocus: focus, uNight: mood.uNight, uFlash: mood.uFlash, uNoise: noiseMap },
       vertexShader: `
         attribute vec4 aPlace, aTint, aMotion; varying vec2 vP; varying vec4 vTint; varying float vLook; varying float vSeed; varying float vGlow; uniform vec3 uSun, uFocus;
         void main(){
@@ -75,8 +75,8 @@ export class Particles {
         }`,
       fragmentShader: `
         varying vec2 vP; varying vec4 vTint; varying float vLook, vSeed, vGlow; uniform float uNight; uniform vec4 uFlash;
-        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + vec2(1., 1.)), f.x), f.y); }
+        ${NOISE_GLSL}
+        #define n gn
         void main(){
           float r = length(vP);
           if (r > 1.) discard;

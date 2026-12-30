@@ -15,8 +15,11 @@ export class FoamField {
   private readonly stamps: THREE.InstancedBufferAttribute;
   private readonly stampGeometry = new THREE.InstancedBufferGeometry();
   private count = 0;
+  /** Time that the picture is behind. */
+  private late = 0;
 
-  constructor(readonly half: number, size: number) {
+  /** `every` is the shortest time between two pictures. Foam changes too slowly to need each frame. */
+  constructor(readonly half: number, size: number, private readonly every = 0) {
     const make = () =>
       new THREE.WebGLRenderTarget(size, size, {
         type: THREE.HalfFloatType,
@@ -83,6 +86,10 @@ export class FoamField {
   }
 
   update(renderer: THREE.WebGLRenderer, dt: number): void {
+    this.late += dt;
+    if (this.late < this.every) return;
+    dt = this.late;
+    this.late = 0;
     const [from, to] = this.targets;
     this.fade.uniforms.uPrev!.value = from.texture;
     this.fade.uniforms.uDt!.value = dt;

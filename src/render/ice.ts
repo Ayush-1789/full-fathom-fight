@@ -7,6 +7,7 @@ import type { MapConfig, ObstacleConfig } from '../core/types';
 import breaks from '../data/breaks.json';
 import type { PieceView } from './bay';
 import { stoneMaterials } from './buildings';
+import { fades } from './detail';
 import { groundHeight } from './ground';
 import { outdoor } from './materials';
 import { Builder } from './shapes';
@@ -46,9 +47,13 @@ function berg(r: number, top: number, seed: number, stretch = 1, detail = 9): TH
   return g;
 }
 
+/** Roundness of ice in the distance. */
+const FAR = 3;
+
 /** Blocks of ice as one mesh. */
-const block = (geometry: THREE.BufferGeometry, x = 0, z = 0): THREE.Mesh => {
+const block = (geometry: THREE.BufferGeometry, x = 0, z = 0, far?: THREE.BufferGeometry): THREE.Mesh => {
   const m = new THREE.Mesh(geometry, ice());
+  if (far) fades(m, far, 60);
   m.position.set(x, 0, z);
   m.castShadow = m.receiveShadow = true;
   return m;
@@ -73,8 +78,9 @@ function topple(tower: THREE.Object3D, home: { x: number; z: number }, t: number
 export function makeBerg(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceView {
   const object = new THREE.Group(), seed = Math.abs(Math.round(o.x * 7 + o.z * 13));
   const home = { x: o.r * 0.2, z: -o.r * 0.24 }, tall = o.r * 1.8;
-  const tower = block(berg(o.r * 0.56, tall, seed + 3), home.x, home.z);
-  object.add(block(berg(o.r * 0.98, o.r * 1.02, seed)), block(berg(o.r * 0.42, o.r * 0.5, seed + 5), -o.r * 0.5, o.r * 0.42), tower);
+  const part = (r: number, top: number, n: number, x = 0, z = 0) => block(berg(r, top, n), x, z, berg(r, top, n, 1, FAR));
+  const tower = part(o.r * 0.56, tall, seed + 3, home.x, home.z);
+  object.add(part(o.r * 0.98, o.r * 1.02, seed), part(o.r * 0.42, o.r * 0.5, seed + 5, -o.r * 0.5, o.r * 0.42), tower);
   let t = 0;
   return {
     // Icebergs reach deep, so waves hardly move them.
@@ -90,7 +96,7 @@ export function makeBerg(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceV
 export function makeWall(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceView {
   const object = new THREE.Group(), seed = Math.abs(Math.round(o.x * 5 + o.z * 11));
   const face = o.face ?? 0, tall = 17 + (seed % 5), home = { x: 0, z: 0 };
-  const tower = block(berg(o.r * 0.98, tall, seed, 1.05));
+  const tower = block(berg(o.r * 0.98, tall, seed, 1.05), 0, 0, berg(o.r * 0.98, tall, seed, 1.05, FAR));
   object.add(tower);
   let t = 0;
   return {
@@ -117,8 +123,8 @@ export function makeGlacier(map: MapConfig): THREE.Group {
   const falls = map.obstacles.filter((o) => o.breaks === 'wall');
   for (const isle of map.islands) {
     if (!isle.id.startsWith('glacier')) continue;
-    const parts: THREE.BufferGeometry[] = [];
-    const flush = () => { if (parts.length) g.add(block(mergeGeometries(parts.splice(0)))); };
+    const parts: THREE.BufferGeometry[] = [], plain: THREE.BufferGeometry[] = [];
+    const flush = () => { if (parts.length) g.add(block(mergeGeometries(parts.splice(0)), 0, 0, mergeGeometries(plain.splice(0)))); };
     let lastX = 1e9, lastZ = 1e9;
     for (let i = 0; i < 360; i++) {
       const a = (i / 360) * Math.PI * 2, sin = Math.sin(a), cos = Math.cos(a);
@@ -135,7 +141,7 @@ export function makeGlacier(map: MapConfig): THREE.Group {
       for (const [back, wide, tall] of [[4.2, 6.4, 9 + random() * 6], [13, 8, 15 + random() * 6]] as const) {
         const px = x - (sx / slope) * back, pz = z - (sz / slope) * back;
         if (back < 10 && falls.some((o) => Math.hypot(o.x - px, o.z - pz) < 6.5)) continue;
-        parts.push(berg(wide, tall, i * 11 + back, 1.15, 7).rotateY(turn).translate(px, 0, pz));
+        for (const [list, detail] of [[parts, 7], [plain, FAR]] as const) list.push(berg(wide, tall, i * 11 + back, 1.15, detail).rotateY(turn).translate(px, 0, pz));
       }
       if (parts.length > 9) flush();
     }

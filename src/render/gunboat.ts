@@ -3,7 +3,7 @@ import type { BoatType } from '../core/types';
 import { readLook } from '../data/looks';
 import { paintHull } from './livery';
 import { glow, texture } from './materials';
-import { Builder, frustum, loft } from './shapes';
+import { Builder, frustum, join, loft } from './shapes';
 
 export interface Gunboat { model: THREE.Group; jets: THREE.MeshStandardMaterial   /** Painted parts, which burn black as the boat takes damage. */
   paint: THREE.MeshStandardMaterial[];
@@ -227,6 +227,7 @@ export function makeGunboat(accent: string, own: boolean, type: BoatType, look =
   };
   paintHull(skin.hull, readLook(look), own ? null : accent);
   const model = b.build({ ...common, ...skin, jet: jets });
+  join(model, ['dark', 'glass', 'steel', 'white', 'white2', 'red', 'green']);
   model.scale.set(...SIZE[type]);
   return { model, jets, paint: ['hull', 'accent', 'deck2'].map((k) => skin[k as 'hull' | 'accent' | 'deck2']) };
 }

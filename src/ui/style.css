@@ -285,6 +285,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 #over-wait, #pause-net { display: none; }
 .guest #over-wait, .online #pause-net { display: block; }
 #pause-net { margin: -6px 0 6px; color: #c9d3db; }
+#frames { margin-left: auto; padding: 0 10px; color: #9fb0bc; font-size: 13px; }
 .guest :is(#rematch, #over-boat, #restart), .online #pause-learn { display: none; }
 #signal { position: absolute; right: 40px; top: 30px; font: 600 16px var(--head); font-variant-numeric: tabular-nums; color: #c9d3db; }
 #signal[data-grade='fair'] { color: #ffc46b; }

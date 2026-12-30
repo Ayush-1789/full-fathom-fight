@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mood } from './materials';
+import { mood, NOISE_GLSL, noiseMap } from './materials';
 
 /** Measured from the sky photo, so highlights on the water line up with the sun you see. */
 const AZIMUTH = (0.6084 - 0.5) * Math.PI * 2;
@@ -68,11 +68,11 @@ export async function loadSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene)
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(2600, 48, 24),
     new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { ...skyUniforms, uTime: skyTime },
+      side: THREE.BackSide, depthWrite: false, uniforms: { ...skyUniforms, uTime: skyTime, uNoise: noiseMap },
       vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: `varying vec3 vDir; uniform float uTime; ${SKY_GLSL}
-        float sh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float sn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(sh(i), sh(i + vec2(1., 0.)), f.x), mix(sh(i + vec2(0., 1.)), sh(i + vec2(1., 1.)), f.x), f.y); }
+        ${NOISE_GLSL}
+        #define sn gn
         void main(){ vec3 d = normalize(vDir); vec3 c = skyColor(d, 0.);
           c += vec3(1., .72, .38) * smoothstep(.99955, .9998, dot(d, uSunSky)) * 9. * (1. - uNight);
           if (uNight > 0. && d.y > 0.) {

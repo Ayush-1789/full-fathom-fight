@@ -4,7 +4,7 @@ import { insideLake, waterDepth } from '../core/terrain';
 import type { DamConfig, MapConfig, ObstacleConfig, SeaState } from '../core/types';
 import { stoneMaterials } from './buildings';
 import { groundHeight } from './ground';
-import { glow, mood, outdoor } from './materials';
+import { glow, mood, NOISE_GLSL, noiseMap, outdoor } from './materials';
 import { Builder, frustum } from './shapes';
 
 type Box = Extract<ObstacleConfig, { kind: 'box' }>;
@@ -109,7 +109,7 @@ export function makeDam(dam: DamConfig): DamView {
 /** White water down the back of the wall, and spray that rises out of the gorge. */
 function makeFalls(dam: DamConfig): { group: THREE.Group; update(open: number, level: number, time: number): void } {
   const group = new THREE.Group();
-  const uniforms = { uTime: { value: 0 }, uOpen: { value: 0 }, uLevel: { value: 0 }, uDip: { value: dam.dip }, uNight: mood.uNight, uFlash: mood.uFlash };
+  const uniforms = { uTime: { value: 0 }, uOpen: { value: 0 }, uLevel: { value: 0 }, uDip: { value: dam.dip }, uNoise: noiseMap, uNight: mood.uNight, uFlash: mood.uFlash };
   const sheet = new THREE.PlaneGeometry(1, 1, 14, 40).translate(0.5, 0.5, 0);
   const water = new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -133,8 +133,8 @@ function makeFalls(dam: DamConfig): { group: THREE.Group; update(open: number, l
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: `uniform float uTime, uOpen, uNight; uniform vec4 uFlash; varying vec2 vUv; varying float vFar;
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + vec2(1., 1.)), f.x), f.y); }
+      ${NOISE_GLSL}
+      #define n gn
       void main(){
         float run = vUv.y * 22. - uTime * 5.;
         float s = n(vec2(vUv.x * 26., run * .8)) * .5 + n(vec2(vUv.x * 61., run * 1.9)) * .3 + n(vec2(vUv.x * 9., run * .5 + 4.)) * .2;

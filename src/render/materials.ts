@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detail } from './detail';
 
 /** Weather and the colour of the light. sky.ts fills these in, and everything outdoors reads them. */
 export const mood = {
@@ -20,16 +21,31 @@ export function texture(name: string, color: boolean): THREE.Texture {
   if (old) return old;
   const t = loader.load(`./textures/${name}.webp`, undefined, undefined, () => console.warn(`Missing texture ${name}`));
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
+  t.anisotropy = detail.slant;
   if (color) t.colorSpace = THREE.SRGBColorSpace;
   cache.set(name, t);
   return t;
 }
 
-const GRIME = `
-float gh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1., 0.)), f.x), mix(gh(i + vec2(0., 1.)), gh(i + vec2(1., 1.)), f.x), f.y); }
-vec3 weather(vec3 c, vec3 p, float k){
+const CELLS = 64;
+function makeNoise(): THREE.DataTexture {
+  const data = new Uint8Array(CELLS * CELLS);
+  for (let i = 0; i < data.length; i++) { const s = Math.sin((i % CELLS) * 127.1 + Math.floor(i / CELLS) * 311.7) * 43758.5453; data[i] = (s - Math.floor(s)) * 255; }
+  const t = new THREE.DataTexture(data, CELLS, CELLS, THREE.RedFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
+}
+/** Give this to a material as `uNoise` when its shader uses NOISE_GLSL. */
+export const noiseMap = { value: makeNoise() };
+/** Soft random patches, one per unit. One look into a small texture instead of four rounds of maths, which phones feel in smoke and on the ground. */
+export const NOISE_GLSL = `uniform sampler2D uNoise;
+float gn(vec2 p){ vec2 i = floor(p), f = p - i; return textureLod(uNoise, (i + f * f * (3. - 2. * f) + .5) / ${CELLS}., 0.).r; }
+`;
+
+const GRIME = `${NOISE_GLSL}vec3 weather(vec3 c, vec3 p, float k){
   float along = p.x + p.z * 1.37;
   // Long thin runs of rust, wide patches of it, and paint bleached by salt.
   float runs = smoothstep(.52, .86, gn(vec2(along * 1.9, p.y * .13)) * .62 + gn(vec2(along * 5.3, p.y * .3 + 9.)) * .38);
@@ -85,6 +101,7 @@ export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4
     s.uniforms.uTide = tide;
     s.uniforms.uDry = dry;
     s.uniforms.uNight = mood.uNight;
+    s.uniforms.uNoise = noiseMap;
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOut;')
       .replace('#include <project_vertex>', `#include <project_vertex>

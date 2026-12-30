@@ -48,6 +48,35 @@ export function loft(sections: readonly Section[]): { hull: THREE.BufferGeometry
   return { hull: make(hull), deck: make(deck) };
 }
 
+/**
+ * Joins plain parts of a model into one mesh. Each keeps its own colour, shine and glow, but they
+ * are drawn in one go, which is much faster on phones. Only for materials without textures.
+ */
+export function join(model: THREE.Group, names: readonly string[]): THREE.MeshStandardMaterial {
+  const parts = model.children.filter((o): o is THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> => o instanceof THREE.Mesh && names.includes(o.name));
+  const merged = mergeGeometries(parts.map(({ geometry, material: m }) => {
+    const n = geometry.getAttribute('position').count, power = m.emissive.getHex() ? m.emissiveIntensity : 0, c = power ? m.emissive : m.color;
+    const color = new Float32Array(n * 3), finish = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { color.set([c.r, c.g, c.b], i * 3); finish.set([m.metalness, m.roughness, power], i * 3); }
+    return geometry.setAttribute('color', new THREE.BufferAttribute(color, 3)).setAttribute('aFinish', new THREE.BufferAttribute(finish, 3));
+  }));
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 1 });
+  material.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aFinish; varying vec3 vFinish;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinish = aFinish;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFinish;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.y;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.x;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb * vFinish.z; if (vFinish.z > 0.) diffuseColor.rgb = vec3(0.);');
+  };
+  material.customProgramCacheKey = () => 'joined';
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.name = 'joined';
+  mesh.receiveShadow = true;
+  model.remove(...parts);
+  model.add(mesh);
+  return material;
+}
+
 /** Collects simple parts and merges them into one mesh per material, so a whole ship is a few draws. */
 export class Builder<M extends string> {
   private readonly parts = new Map<M, THREE.BufferGeometry[]>();

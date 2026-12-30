@@ -15,7 +15,8 @@ export class AutoQuality {
 
   /**
    * Goes down after 2.5 seconds below about 54 pictures a second, and tries going up again
-   * after a smooth stretch. When that was too much, the next try waits twice as long.
+   * after a smooth stretch. When that was too much, it stays down for ten minutes,
+   * because a game that keeps trying keeps stuttering.
    * Returns whether the level changed.
    */
   update(dt: number): boolean {
@@ -25,7 +26,7 @@ export class AutoQuality {
     this.smoothFor = this.frameMs < 17.8 ? this.smoothFor + dt : Math.max(0, this.smoothFor - dt);
     this.sinceUp += dt;
     if (this.slowFor > 2.5 && this.level < this.lowest) {
-      if (this.sinceUp < 15) this.wait = Math.min(LONGEST_WAIT, this.wait * 2);
+      if (this.sinceUp < 15) this.wait = LONGEST_WAIT;
       return this.change(1);
     }
     if (this.smoothFor > this.wait && this.level > 0) {

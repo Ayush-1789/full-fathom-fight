@@ -131,7 +131,7 @@ export class Hud {
     const clock = get('clock').getBoundingClientRect();
     this.taken = clock.height ? [clock] : [];
     if (!this.toast.classList.contains('show')) return;
-    this.toast.style.top = `${Math.max(innerHeight * 0.2, clock.bottom + 8)}px`;
+    this.toast.style.top = `${Math.max(this.renderer.size.height * 0.2, clock.bottom + 8)}px`;
     const text = document.createRange();
     text.selectNodeContents(this.toast);
     this.taken.push(text.getBoundingClientRect());
@@ -236,8 +236,8 @@ export class Hud {
   /** Puts a name over a place, unless it is off the screen. */
   private pin(e: HTMLElement, x: number, y: number, z: number): boolean {
     const p = this.renderer.project(x, y, z);
-    e.hidden = !p || p.x < 30 || p.x > innerWidth - 30;
-    if (p && !e.hidden) this.pins.push({ e, x: p.x, y: clamp(p.y, innerHeight * 0.2, innerHeight * 0.6) });
+    e.hidden = !p || p.x < 30 || p.x > this.renderer.size.width - 30;
+    if (p && !e.hidden) this.pins.push({ e, x: p.x, y: clamp(p.y, this.renderer.size.height * 0.2, this.renderer.size.height * 0.6) });
     return !e.hidden;
   }
   private pins: { e: HTMLElement; x: number; y: number }[] = [];
@@ -305,13 +305,13 @@ export class Hud {
     this.guideBox.classList.toggle('on', !!to && !!b && !b.sunk);
     if (!to || !b) return;
     const p = this.renderer.project(to.x, this.world.seaHeightAt(to.x, to.z) + 5.2, to.z);
-    const inView = p && p.x > 40 && p.x < innerWidth - 40 && p.y > 0 && p.y < innerHeight - 40;
+    const inView = p && p.x > 40 && p.x < this.renderer.size.width - 40 && p.y > 0 && p.y < this.renderer.size.height - 40;
     this.guideBox.classList.toggle('far', !inView);
     this.guideText.textContent = `${Math.round(Math.hypot(to.x - b.x, to.z - b.z))} m`;
     // Raised, so it does not cover the name and health of the boat it points at.
     if (inView) { this.guideBox.style.transform = `translate(${p.x}px, ${Math.max(p.y - 32, 52)}px)`; this.guideArrow.style.transform = ''; return; }
-    const c = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: innerWidth / 2, y: innerHeight / 2 };
-    const a = this.bearing(b, to.x, to.z), r = Math.min(innerWidth, innerHeight) * 0.27;
+    const c = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: this.renderer.size.width / 2, y: this.renderer.size.height / 2 };
+    const a = this.bearing(b, to.x, to.z), r = Math.min(this.renderer.size.width, this.renderer.size.height) * 0.27;
     this.guideBox.style.transform = `translate(${c.x + Math.sin(a) * r}px, ${c.y - Math.cos(a) * r}px)`;
     this.guideArrow.style.transform = `rotate(${a + Math.PI}rad)`;
   }
@@ -355,8 +355,8 @@ export class Hud {
     if (at) this.aim.style.transform = this.hitMark.style.transform = `translate(${at.x}px, ${at.y}px)`;
 
     // Arrows sit on a circle around the player's boat.
-    const centre = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: innerWidth / 2, y: innerHeight / 2 };
-    const place = (e: HTMLElement, angle: number) => (e.style.transform = `translate(${centre.x}px, ${centre.y}px) rotate(${angle}rad) translateY(-${Math.min(innerWidth, innerHeight) * 0.21}px)`);
+    const centre = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: this.renderer.size.width / 2, y: this.renderer.size.height / 2 };
+    const place = (e: HTMLElement, angle: number) => (e.style.transform = `translate(${centre.x}px, ${centre.y}px) rotate(${angle}rad) translateY(-${Math.min(this.renderer.size.width, this.renderer.size.height) * 0.21}px)`);
 
     let nearest: number | null = null;
     let used = 0;

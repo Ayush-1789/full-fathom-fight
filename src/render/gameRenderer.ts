@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
+import { detail } from './detail';
 import { isUnder } from '../core/dive';
 import type { BoatState, GameEvent } from '../core/types';
 import type { World } from '../core/world';
@@ -26,20 +27,22 @@ export type Graphics = 'auto' | 'high' | 'medium' | 'low';
 
 /** Quality steps, best first. On automatic, the game moves between them by itself. */
 const QUALITY = [
-  { name: 'high', ratio: 1.5, grid: 'high', particles: 1, rich: true },
-  { name: 'medium', ratio: 1, grid: 'high', particles: 0.7, rich: true },
-  { name: 'medium, 85% size', ratio: 0.85, grid: 'high', particles: 0.7, rich: true },
-  { name: 'medium, 70% size', ratio: 0.7, grid: 'low', particles: 0.6, rich: true },
-  { name: 'low', ratio: 0.55, grid: 'low', particles: 0.4, rich: false },
+  { name: 'high', ratio: 1.5, grid: 'high', particles: 1, rich: true, reach: 2.4 },
+  { name: 'medium', ratio: 1, grid: 'high', particles: 0.7, rich: true, reach: 1.6 },
+  { name: 'medium, 85% size', ratio: 0.85, grid: 'high', particles: 0.7, rich: true, reach: 1.3 },
+  { name: 'low', ratio: 0.75, grid: 'low', particles: 0.5, rich: true, reach: 1 },
+  { name: 'lowest', ratio: 0.6, grid: 'low', particles: 0.4, rich: false, reach: 0.7 },
 ] as const;
 
-/** Phones have small, sharp screens and less power for detail. */
+/** Phones have small, sharp screens and less power for detail. Lower steps save on smoke and far detail first, because a blurry picture is the first thing you notice. */
 const PHONE_QUALITY = [
-  { name: 'phone high', ratio: 1.6, grid: 'low', particles: 0.6, rich: true },
-  { name: 'phone medium', ratio: 1.25, grid: 'low', particles: 0.5, rich: true },
-  { name: 'phone medium, smaller', ratio: 1, grid: 'low', particles: 0.45, rich: false },
-  { name: 'phone low', ratio: 0.75, grid: 'low', particles: 0.35, rich: false },
+  { name: 'phone high', ratio: 1.75, grid: 'low', particles: 0.6, rich: true, reach: 1 },
+  { name: 'phone medium', ratio: 1.5, grid: 'low', particles: 0.5, rich: true, reach: 0.8 },
+  { name: 'phone low', ratio: 1.25, grid: 'low', particles: 0.35, rich: true, reach: 0.5 },
+  { name: 'phone lowest', ratio: 1, grid: 'low', particles: 0.3, rich: false, reach: 0.4 },
 ] as const;
+/** The step for Low. Only automatic goes below it. */
+const LOW = { desktop: 3, phone: 2 };
 
 /** Draws the core's state. It reads from the world and never changes it. */
 export class GameRenderer {
@@ -48,6 +51,8 @@ export class GameRenderer {
   enemyView = false;
   private readonly auto: AutoQuality;
   private graphics: Graphics = 'auto';
+  /** How long a picture takes, smoothed. */
+  private ms = 16;
   /** What was drawn last, to draw it again when the size changes behind the pause menu. */
   private shown: [Frame, View] | null = null;
   /** The boat to look over the shoulder of in a replay. */
@@ -68,18 +73,21 @@ export class GameRenderer {
   private readonly arsenal: Arsenal;
   private readonly supply: SupplyShip;
   private readonly spot = new THREE.Vector3();
+  /** The window's size. Asking the browser each time makes it lay out the whole page. */
+  readonly size = { width: 1, height: 1 };
   private readonly effects: Effects;
   /** Shadows of fixed things are drawn once, and again when textures have arrived. */
   private shadowsDue = 0;
   /** When a sinking rig is gone and must lose its shadow. */
   private shadowsAt = Infinity;
 
-  constructor(container: HTMLElement, private readonly world: World, private me = 0, phone = false) {
+  constructor(container: HTMLElement, private readonly world: World, private me = 0, private readonly phone = false) {
+    if (phone) detail.slant = 4;
     this.levels = phone ? PHONE_QUALITY : QUALITY;
     this.auto = new AutoQuality(this.levels.length - 1);
-    this.foam = new FoamField(FIELD_HALF, phone ? 1024 : 2048);
+    this.foam = new FoamField(FIELD_HALF, phone ? 1024 : 2048, phone ? 1 / 40 : 0);
     this.tint = new WakeTint(FIELD_HALF, phone ? 512 : 1024);
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, depth: false, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     container.append(this.renderer.domElement);
@@ -97,9 +105,9 @@ export class GameRenderer {
       if (!dyes.has(look)) { const { color } = lookItem('wake', readLook(look).wake); dyes.set(look, color ? new THREE.Color(color) : null); }
       return dyes.get(look)!;
     };
-    this.scene.add(this.weather.group, makeHills(), this.water.mesh, this.arsenal.group, this.supply.group, this.effects.particles.mesh, this.effects.light);
+    this.scene.add(this.weather.group, makeHills(), this.water.group, this.arsenal.group, this.supply.group, this.effects.particles.mesh, this.effects.light);
 
-    this.finish = new Finish(this.renderer, this.scene, this.rig.camera);
+    this.finish = new Finish(this.renderer, this.scene, this.rig.camera, phone);
 
     this.setPlace();
     this.applyQuality();
@@ -132,15 +140,29 @@ export class GameRenderer {
   }
 
   get frameMs(): number {
-    return this.auto.frameMs;
+    return this.ms;
   }
 
   get quality(): number {
-    return { auto: this.auto.level, high: 0, medium: 1, low: this.levels.length - 1 }[this.graphics];
+    return { auto: this.auto.level, high: 0, medium: 1, low: LOW[this.phone ? 'phone' : 'desktop'] }[this.graphics];
   }
 
   get qualityName(): string {
     return this.levels[this.quality]!.name;
+  }
+
+  /** Size of the picture, in dots. */
+  get drawn(): string {
+    return this.finish.drawn;
+  }
+
+  /** Called when automatic picks another step. */
+  onLevel: (level: number) => void = () => {};
+
+  /** Where automatic begins. */
+  startAt(level: number): void {
+    this.auto.level = Math.max(0, Math.min(this.levels.length - 1, Math.floor(level) || 0));
+    this.applyQuality();
   }
 
   /** The player's choice. Automatic follows the speed of the device. */
@@ -158,12 +180,17 @@ export class GameRenderer {
 
   private applyQuality(): void {
     const q = this.levels[this.quality]!;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
-    this.renderer.setSize(innerWidth, innerHeight);
-    this.finish.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, q.ratio), q.rich);
+    const ratio = Math.min(devicePixelRatio, q.ratio);
+    // The sea and boats are drawn at one size, and the last step fills a finer screen and sharpens it.
+    const screen = Math.min(devicePixelRatio, Math.max(ratio, this.phone ? 2 : 1));
+    this.renderer.setPixelRatio(screen);
+    const width = this.size.width = innerWidth, height = this.size.height = innerHeight;
+    this.renderer.setSize(width, height);
+    this.finish.resize(width, height, ratio, q.rich, this.phone || screen > ratio * 1.05 ? 0.35 : 0);
+    detail.reach = q.reach;
     this.water.setQuality(q.grid);
     this.effects.particles.density = q.particles;
-    this.rig.camera.aspect = innerWidth / innerHeight;
+    this.rig.camera.aspect = width / height;
     this.rig.camera.updateProjectionMatrix();
   }
 
@@ -232,12 +259,14 @@ export class GameRenderer {
   /** Where a point in the bay is on screen, in pixels. Null when behind the camera. */
   project(x: number, y: number, z: number): { x: number; y: number } | null {
     const p = this.spot.set(x, y, z).project(this.rig.camera);
-    return p.z > 1 || p.z < -1 ? null : { x: (p.x * 0.5 + 0.5) * innerWidth, y: (0.5 - p.y * 0.5) * innerHeight };
+    return p.z > 1 || p.z < -1 ? null : { x: (p.x * 0.5 + 0.5) * this.size.width, y: (0.5 - p.y * 0.5) * this.size.height };
   }
 
   /** `real` is the time since the last picture, when the frame itself runs slower. */
   render(frame: Frame, dt: number, view: View, real = dt): void {
-    if (real > 0 && this.auto.update(real) && this.graphics === 'auto') this.applyQuality();
+    if (real > 0) this.ms += (real * 1000 - this.ms) * 0.05;
+    // It only judges the pictures it chose itself.
+    if (real > 0 && this.graphics === 'auto' && this.auto.update(real)) { this.applyQuality(); this.onLevel(this.auto.level); }
     this.shown = [frame, view];
     const { time } = frame;
     const b = frame.boats.find((o) => o.id === this.me)!;
@@ -263,7 +292,8 @@ export class GameRenderer {
     this.arsenal.update(frame, this.me, dt, this.rig.camera);
     this.effects.update(frame, this.me, dt, this.rig.camera);
     this.supply.update(frame);
-    this.bay.update(time, dt, this.rig.camera.position);
+    if (time > this.shadowsAt) { this.shadowsAt = Infinity; this.shadowsDue = 1; }
+    this.bay.update(time, dt, this.rig.camera, this.shadowsDue > 0);
     this.weather.update(time, dt, this.rig.camera);
     skyTime.value = time;
     const { lamp } = this.world.config.map, { storm } = this.world.config.match;
@@ -271,7 +301,6 @@ export class GameRenderer {
     this.film.update(dt, this.world.slicks, this.world.fires);
     this.water.film(this.film);
     focus.value.set(b.x, b.y + 0.5, b.z);
-    if (time > this.shadowsAt) { this.shadowsAt = Infinity; this.shadowsDue = 1; }
     if (this.shadowsDue > 0) { this.shadowsDue--; this.renderer.shadowMap.needsUpdate = true; }
     this.foam.update(this.renderer, dt);
     this.tint.update(this.renderer, dt);

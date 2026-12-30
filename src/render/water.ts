@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, seededRandom, smoothstep } from '../core/math';
 import { waterDepth } from '../core/terrain';
 import type { MapConfig, MatchConfig, SeaConfig, SeaState } from '../core/types';
+import { detail, tiles } from './detail';
 import { tide } from './materials';
 import type { OilFilm } from './oilFilm';
 import type { WakeTint } from './wakeTint';
@@ -99,7 +100,7 @@ function tiling(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, size: 
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = detail.slant;
   t.needsUpdate = true;
   return t;
 }
@@ -169,8 +170,9 @@ function makeGrid(n: number): THREE.BufferGeometry {
 const GATE = `float gateAt(float x){ float a = uGates.x; if (abs(x - uGates.y) < abs(x - a)) a = uGates.y; if (abs(x - uGates.z) < abs(x - a)) a = uGates.z; return a; }`;
 
 export class Water {
-  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private readonly grids: Record<'high' | 'low', THREE.BufferGeometry>;
+  readonly group = new THREE.Group();
+  private readonly material: THREE.ShaderMaterial;
+  private readonly grids = new Map<'high' | 'low', THREE.Group>();
   /** Seabed of every map seen so far. */
   private readonly depths = new Map<string, THREE.DataTexture>();
   private readonly rings: THREE.Vector4[] = Array.from({ length: MAX_RINGS }, () => new THREE.Vector4());
@@ -178,8 +180,7 @@ export class Water {
 
   constructor(map: MapConfig, sea: SeaConfig, private readonly match: MatchConfig, private readonly phases: readonly number[]) {
     const n = sea.waves.length;
-    this.grids = { high: makeGrid(312), low: makeGrid(204) };
-    const material = new THREE.ShaderMaterial({
+    this.material = new THREE.ShaderMaterial({
       transparent: true,
       // Tall waves hide the water behind them. The offset keeps spray from being cut off at the surface.
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 400,
@@ -210,6 +211,8 @@ export class Water {
         uDye: { value: null }, uDyed: { value: 0 },
         uOil: { value: null }, uOily: { value: 0 },
         uShadowSize: { value: new Array<number>(SHADOWS).fill(1) },
+        // How many shadows, rings, marks and zones there are right now.
+        uCount: { value: new THREE.Vector4() },
       },
       vertexShader: `
         uniform float uTime, uHalf; uniform vec4 uWaveA[WAVES]; uniform vec2 uWaveB[WAVES]; uniform vec4 uSea; uniform sampler2D uDepth;
@@ -247,7 +250,7 @@ export class Water {
       fragmentShader: `
         uniform float uTime, uHalf, uShadowSize[SHADOWS]; uniform sampler2D uDepth, uFoamMap, uRipple, uFoam;
         uniform vec4 uRings[RINGS]; uniform vec4 uShadow[SHADOWS]; uniform vec4 uMarks[MARKS]; uniform vec4 uZones[ZONES]; uniform float uZoneOwner[ZONES];
-        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil, uDye; uniform float uDyed; uniform float uOily; uniform vec2 uBeamB; uniform vec4 uDam; uniform vec3 uGates;
+        uniform float uLevel, uPath; uniform vec4 uWhirl, uGiant, uGiantB; uniform vec2 uWhirlR; uniform vec4 uBeam; uniform sampler2D uOil, uDye; uniform float uDyed; uniform float uOily; uniform vec2 uBeamB; uniform vec4 uDam, uCount; uniform vec3 uGates;
         varying vec3 vPos; varying vec3 vNormalW; varying float vCrest;
         ${SKY_GLSL}
         ${GATE}
@@ -322,6 +325,7 @@ export class Water {
           // Boat shadow, so jumps are easy to read.
           float shade = 1.;
           for (int i = 0; i < SHADOWS; i++) {
+            if (float(i) >= uCount.x) break;
             vec4 g = uShadow[i];
             vec2 sd = p - g.xy;
             if (g.w <= 0. || dot(sd, sd) > 90.) continue;
@@ -338,6 +342,7 @@ export class Water {
           cover = max(cover, (exp(-max(shore - .15, 0.) * 1.15) * (.55 + .55 * lap)) * .95);
           cover = max(cover, smoothstep(.75, 1.75, vCrest + (soft - .5) * 1.3) * .52);
           for (int i = 0; i < RINGS; i++) {
+            if (float(i) >= uCount.y) break;
             vec4 g = uRings[i];
             if (g.w <= 0.) continue;
             float d = abs(length(p - g.xy) - g.z);
@@ -407,6 +412,7 @@ export class Water {
             col += vec3(3.4, .95, .16) * burning * smoothstep(.38, .95, lick);
           }
           for (int i = 0; i < ZONES; i++) {
+            if (float(i) >= uCount.w) break;
             // A held zone has a full ring in the team colour. While it is being taken, the ring fills up around it.
             vec4 g = uZones[i];
             if (g.z <= 0.) continue;
@@ -422,6 +428,7 @@ export class Water {
             if (abs(uZoneOwner[i]) > .5) col = mix(col, uZoneOwner[i] > 0. ? vec3(.05, .42, 1.2) : vec3(1.25, .10, .05), .10 * smoothstep(g.z * .2, g.z, d) * step(d, g.z));
           }
           for (int i = 0; i < MARKS; i++) {
+            if (float(i) >= uCount.z) break;
             // Mortar: a red circle that fills up as the shell comes down. Your own is blue.
             vec4 g = uMarks[i];
             if (g.z <= 0.) continue;
@@ -444,9 +451,6 @@ export class Water {
           gl_FragColor = vec4(col, max(alpha, haze));
         }`,
     });
-    this.mesh = new THREE.Mesh(this.grids.high, material);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 1;
     this.syncSea(sea);
     this.setMap(map);
   }
@@ -455,39 +459,50 @@ export class Water {
   setMap(map: MapConfig): void {
     let t = this.depths.get(map.id);
     if (!t) this.depths.set(map.id, (t = makeDepthTexture(map)));
-    const u = this.mesh.material.uniforms, { dam } = map;
+    const u = this.material.uniforms, { dam } = map;
     u.uDepth!.value = t;
     u.uDam!.value.set(dam?.z ?? 1e6, dam?.half ?? 1, dam?.dip ?? 0, 0);
     if (dam) u.uGates!.value.fromArray(dam.gates);
   }
 
   beam(x: number, z: number, angle: number, power: number, width: number, reach: number): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
     u.uBeam!.value.set(x, z, angle, power);
     u.uBeamB!.value.set(width, reach);
   }
 
   /** Coloured wakes. */
   tint(tint: WakeTint): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
     u.uDye!.value = tint.texture;
     u.uDyed!.value = tint.active ? 1 : 0;
   }
 
   /** Oil and fire on the water. */
   film(film: OilFilm): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
     u.uOil!.value = film.texture;
     u.uOily!.value = film.active ? 1 : 0;
   }
 
   setQuality(q: 'high' | 'low'): void {
-    this.mesh.geometry = this.grids[q];
+    if (!this.grids.has(q)) {
+      const grid = new THREE.Group();
+      // Only the squares in view are worked out. Waves move their points by up to about 12 m.
+      for (const part of tiles(makeGrid(q === 'high' ? 312 : 204), 100, 205, 12)) {
+        const mesh = new THREE.Mesh(part, this.material);
+        mesh.renderOrder = 1;
+        grid.add(mesh);
+      }
+      this.grids.set(q, grid);
+      this.group.add(grid);
+    }
+    for (const [name, grid] of this.grids) grid.visible = name === q;
   }
 
   /** Copies the live sea settings, so tuning changes the water you see too. */
   syncSea(sea: SeaConfig): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
     sea.waves.forEach((w, i) => {
       const a = (w.angle * Math.PI) / 180;
       u.uWaveA!.value[i].set(Math.sin(a), Math.cos(a), (Math.PI * 2) / w.length, w.speed);
@@ -498,7 +513,7 @@ export class Water {
 
   /** Copies the tide and the sea event from the core. */
   syncEvent(s: SeaState): void {
-    const u = this.mesh.material.uniforms, { whirlpool: w, wave } = this.match;
+    const u = this.material.uniforms, { whirlpool: w, wave } = this.match;
     tide.value = s.level;
     u.uDam!.value.w = s.gates;
     u.uWhirl!.value.set(s.whirlX, s.whirlZ, s.whirl, w.dip);
@@ -511,7 +526,8 @@ export class Water {
   }
 
   zones(list: readonly { x: number; z: number; radius: number; hold: number; owner: number }[]): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
+    u.uCount!.value.w = Math.min(ZONES, list.length);
     for (let i = 0; i < ZONES; i++) {
       const z = list[i];
       (u.uZones!.value as THREE.Vector4[])[i]!.set(z?.x ?? 0, z?.z ?? 0, z?.radius ?? 0, z?.hold ?? 0);
@@ -521,7 +537,8 @@ export class Water {
 
   /** Where shells will land. `progress` runs from 0 to 1. */
   marks(list: readonly { x: number; z: number; radius: number; progress: number; own: boolean }[]): void {
-    const u = this.mesh.material.uniforms.uMarks!.value as THREE.Vector4[];
+    const u = this.material.uniforms.uMarks!.value as THREE.Vector4[];
+    this.material.uniforms.uCount!.value.z = Math.min(MARKS, list.length);
     for (let i = 0; i < MARKS; i++) {
       const m = list[i];
       if (m) u[i]!.set(m.x, m.z, m.radius, Math.max(0.02, m.progress) * (m.own ? -1 : 1));
@@ -535,7 +552,7 @@ export class Water {
   }
 
   update(time: number, foam: THREE.Texture, shadows: readonly Shadow[]): void {
-    const u = this.mesh.material.uniforms;
+    const u = this.material.uniforms;
     u.uTime!.value = time;
     u.uFoam!.value = foam;
     for (let i = 0; i < SHADOWS; i++) {
@@ -543,6 +560,8 @@ export class Water {
       u.uShadow!.value[i].set(s?.x ?? 0, s?.z ?? 0, s?.heading ?? 0, s?.strength ?? 0);
       u.uShadowSize!.value[i] = s?.size ?? 1;
     }
+    u.uCount!.value.x = Math.min(SHADOWS, shadows.length);
+    u.uCount!.value.y = this.ringCount;
     for (let i = this.ringCount; i < MAX_RINGS; i++) this.rings[i]!.set(0, 0, 0, 0);
     this.ringCount = 0;
   }
