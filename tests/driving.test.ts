@@ -44,6 +44,19 @@ describe('driving', () => {
     expect(g.boat.boostTime).toBe(0);
   });
 
+  it('steering the other way in a drift swings the boat over and keeps the charge', () => {
+    const g = openWater();
+    g.run(4);
+    g.run(1.2, { steer: 1, drift: true });
+    const heading = g.boat.heading;
+    const charge = g.boat.driftCharge;
+    g.run(1, { steer: -1, drift: true });
+    expect(g.boat.heading).toBeGreaterThan(heading + 0.5);
+    expect(g.boat.driftCharge).toBeGreaterThan(charge + 0.9);
+    g.run(0.1);
+    expect(g.find('boost').map((e) => e.level)).toEqual([2]);
+  });
+
   it('drifting turns tighter than normal steering', () => {
     const turned = (drift: boolean) => {
       const g = openWater();

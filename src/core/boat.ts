@@ -35,6 +35,8 @@ export function stepDriving(
   if (b.drifting) {
     const before = b.driftCharge;
     b.driftCharge += dt;
+    // Steering to the other side swings the drift over, and the charge stays.
+    if (steer * b.driftDir < -0.3) b.driftDir = Math.sign(steer);
     if (before < h.driftSmallCharge && b.driftCharge >= h.driftSmallCharge) events.push({ ...at, type: 'driftLevel', level: 1 });
     if (before < h.driftLargeCharge && b.driftCharge >= h.driftLargeCharge) events.push({ ...at, type: 'driftLevel', level: 2 });
     const lost = b.divePhase !== 'surface' || fwd < h.driftMinSpeed * 0.6;
