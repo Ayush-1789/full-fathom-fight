@@ -1,4 +1,4 @@
-# Full Fathom Fight
+# Hullfire: Naval Brawl
 
 **Play it: https://ayush-1789.github.io/full-fathom-fight/** on a computer or phone
 

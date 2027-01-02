@@ -57,7 +57,7 @@ export class Lobby {
       setTimeout(() => { get('lobby-copy').textContent = 'Send link'; }, 1800);
     };
     try {
-      if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'Full Fathom Fight', text: `Join my match with the code ${this.view.code}`, url: link }); return; }
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'Hullfire: Naval Brawl', text: `Join my match with the code ${this.view.code}`, url: link }); return; }
       await navigator.clipboard.writeText(link);
       note('Copied');
     } catch (e) { if ((e as Error).name !== 'AbortError') note('Use the code'); }

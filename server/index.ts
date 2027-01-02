@@ -25,7 +25,7 @@ let dials = new Map<string, number>();
 const http = createServer((request, response) => {
   const found = request.url === '/' || request.url === '/health';
   response.writeHead(found ? 200 : 404, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
-  response.end(found ? `Full Fathom Fight server. ${rooms.size} rooms, ${rooms.people} players.\n` : 'Not here.\n');
+  response.end(found ? `Hullfire server. ${rooms.size} rooms, ${rooms.people} players.\n` : 'Not here.\n');
 });
 const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: process.env.COMPRESS === '0' ? false : { zlibDeflateOptions: { level: 1, memLevel: 7 }, threshold: 200, concurrencyLimit: 4 } });
 
@@ -112,4 +112,4 @@ function stop(): void {
 }
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-http.listen(PORT, () => console.log(`Full Fathom Fight server on port ${PORT}, up to ${MAX_ROOMS} rooms`));
+http.listen(PORT, () => console.log(`Hullfire server on port ${PORT}, up to ${MAX_ROOMS} rooms`));

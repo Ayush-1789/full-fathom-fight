@@ -153,6 +153,8 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 [data-mode='title'] #title { display: flex; }
 [data-mode='paused'] #pause { display: block; }
 h1 { margin: 0; font: italic 700 clamp(54px, min(8.6vw, 15.5vh), 136px)/0.84 var(--head); letter-spacing: -0.02em; max-width: 5em; text-wrap: balance; }
+h1 small, #enter b small { display: block; font-size: 0.46em; line-height: 1; letter-spacing: 0; }
+h1 small { margin-top: 0.12em; }
 .tag { margin: clamp(20px, 4.4vh, 40px) 0 clamp(14px, 3.4vh, 30px); color: var(--amber); font: 600 26px var(--head); }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 12px 20px; align-items: center; margin: 0 0 36px; }
 .keys dd { margin: 0; }
