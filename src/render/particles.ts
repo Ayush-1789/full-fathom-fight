@@ -114,14 +114,14 @@ export class Particles {
             if (vLook > 5.5) { gl_FragColor = vec4(t.rgb * 3.6 * vTint.a, t.a * vTint.a * .75); return; }
             // Fire gives light by itself. Smoke is as bright as the day around it. Neither goes below the water.
             float hot = smoothstep(.035, .2, t.r), a = vTint.a * smoothstep(-.5, 1.1, vMore.y);
-            gl_FragColor = vec4(t.rgb * mix((vec3(.9, .95, 1.05) + vec3(1., .62, .34) * vGlow * 1.4) * 1.5 * day, vec3(4.6, 4.1, 3.8), hot) * a, t.a * a);
+            gl_FragColor = vec4(t.rgb * mix((vec3(.9, .95, 1.05) + vec3(1., .62, .34) * vGlow * 1.4) * 1.5 * day, vec3(3.1, 2.8, 2.6), hot) * a, t.a * a);
             return;
           }
           if (vLook > 7.5 && vLook < 8.5) {
             // A torn piece of plating that turns over, still hot at the edges.
             vec2 p = vec2(vP.x / max(abs(vMore.x), .1), vP.y);
             float cut = vSeed * 3., edge = .5 - max(max(p.y * .95 + p.x * (cut * .35 - .4), p.x * 1.1 - p.y * (.2 + cut * .22)), max(-p.y * .7 - p.x * (.9 - cut * .2), -p.x * 1.2 + p.y * .3)), a = clamp(edge / max(fwidth(edge), .001), 0., 1.) * min(vTint.a * 6., 1.);
-            gl_FragColor = vec4((vTint.rgb * (.45 + .9 * max(vMore.x, 0.)) * day + vec3(3., .6, .05) * clamp(1. - edge * 8., 0., 1.) * clamp(vTint.a * 2.4 - 1.3, 0., 1.)) * a, a);
+            gl_FragColor = vec4((vTint.rgb * (.35 + .5 * max(vMore.x, 0.)) * day + vec3(3., .6, .05) * clamp(1. - edge * 5., 0., 1.) * clamp(vTint.a * 5. - 4., 0., 1.)) * a, a);
             return;
           }
           if (r > 1.) discard;

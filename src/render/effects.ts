@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { isUnder, showsBubbles } from '../core/dive';
-import { clamp } from '../core/math';
+import { clamp, lerp } from '../core/math';
 import type { BoatState, GameEvent } from '../core/types';
 import type { World } from '../core/world';
 import type { Frame } from '../session/localSession';
@@ -105,7 +105,7 @@ export class Effects {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * 6.283, r = speed * (0.3 + Math.random() * 0.8), s = size * (0.5 + Math.random() * 0.8);
       const c = { x, y, z, vx: Math.sin(a) * r + vx, vy: speed * (0.55 + Math.random() * 0.75), vz: Math.cos(a) * r + vz };
-      this.particles.spawn({ look: Look.Shard, ...c, size: s, life: 2.4, gravity: 14, drag: 0.12, floor, color: i % 3 === 1 && paint ? [paint.r, paint.g, paint.b] : PLATE });
+      this.particles.spawn({ look: Look.Shard, ...c, size: s, life: 2.4, gravity: 14, drag: 0.12, floor, color: i % 3 === 1 && paint ? [lerp(PLATE[0], paint.r, 0.14), lerp(PLATE[1], paint.g, 0.14), lerp(PLATE[2], paint.b, 0.14)] : PLATE });
       if (i < burning && this.chunks.length < 40) this.chunks.push({ ...c, left: 2.4, due: 0, size: s, hot: Math.random() < 0.7 });
     }
   }
