@@ -72,6 +72,7 @@ export class Hud {
   private readonly hurts: { el: HTMLElement; x: number; z: number; left: number }[] = [];
   private readonly dealt: Dealt[] = [];
   private hitBoat = -1;
+  private hitAt: { x: number; y: number; z: number } | null = null;
   private toastTimer = 0;
   /** Parts of the screen with big text, which names over places stay out of. */
   private taken: Area[] = [];
@@ -157,6 +158,14 @@ export class Hud {
   onEvent(e: GameEvent, frame: Frame): void {
     if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
     if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.landed(e.boat, e.amount, e);
+    if (e.type === 'shotBlocked' && e.boat === this.me && this.counts(e, frame)) {
+      // Ice, barges, rigs and the supply ship have no number, only the mark.
+      this.hitBoat = -1;
+      this.hitAt = { x: e.x, y: e.y, z: e.z };
+      this.hitMark.classList.remove('sank');
+      this.hitMark.style.setProperty('--hard', '0.9');
+      this.replay(this.hitMark);
+    }
     if (e.type === 'sink' && e.by === this.me) {
       this.say(`Sank ${nameOf(e.boat)}`);
       for (const d of this.dealt) if (d.boat === e.boat) { d.sank = true; d.el.classList.add('sank'); }
@@ -205,12 +214,20 @@ export class Hud {
     if (e.type === 'foamWarning' && e.reason === 'shallow') this.say('Shallow water. Surfacing');
   }
 
+  /** Whether a shell that met something solid did damage to it. */
+  private counts(at: { x: number; z: number }, { supply }: Frame): boolean {
+    const { breaks } = this.world.config;
+    return this.world.pieces.some((p) => (p.state === 'whole' || p.state === 'fuse') && !!breaks[p.kind]?.aimed && Math.hypot(p.o.x - at.x, p.o.z - at.z) < (p.o.kind === 'circle' ? p.o.r : p.o.hx) + 3)
+      || (!!supply && supply.down < 0 && Math.hypot(supply.x - at.x, supply.z - at.z) < 16);
+  }
+
   /** A hit by the player: a mark, the damage, and a flash of the enemy's bar. */
   private landed(boat: number, amount: number, at: { x: number; y: number; z: number }): void {
     if (amount < 0.5) return;
     const l = this.labels.get(boat);
     if (l) { l.hot = 1; this.replay(l.mini); }
     this.hitBoat = boat;
+    this.hitAt = null;
     this.hitMark.classList.remove('sank');
     this.hitMark.style.setProperty('--hard', clamp(amount / 40, 0, 1).toFixed(2));
     this.replay(this.hitMark);
@@ -223,6 +240,9 @@ export class Hud {
 
   /** Keeps marks on the boat that was hit. They stay where it was once it dives, so they give nobody away. */
   private placeHits(frame: Frame, dt: number): void {
+    const fixed = this.hitAt && this.renderer.project(this.hitAt.x, this.hitAt.y, this.hitAt.z);
+    if (this.hitAt) this.hitMark.hidden = !fixed;
+    if (fixed) this.hitMark.style.transform = `translate(${fixed.x.toFixed(1)}px, ${fixed.y.toFixed(1)}px)`;
     for (let i = this.dealt.length - 1; i >= 0; i--) {
       const d = this.dealt[i]!, o = frame.boats.find((b) => b.id === d.boat);
       d.age += dt;

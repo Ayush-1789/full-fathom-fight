@@ -282,6 +282,20 @@ export function makeTunnels(map: MapConfig): THREE.Group {
       box('steel', [0.5, 14, 0.5], k * 6.6, 5, 3.2);
       box('lamp', [0.5, 0.5, 0.2], k * 8.5, 9, 3.15);
     }
+    for (const k of [-1, 1]) {
+      // Ribs, a ledge and a plinth, so the long sides are not one bare wall.
+      for (const out of [-20.5, -14, -7.5, -1]) box('stone', [0.9, 27, 1.5], k * 10.3, 1.2, out);
+      box('stone', [0.8, 0.7, 26.4], k * 10.3, 15.1, -10);
+      box('stone', [1.3, 5.2, 26.6], k * 10.3, 0, -10);
+      for (const out of [-17.2, -10.7, -4.3]) {
+        box('dark', [0.3, 2.2, 3.4], k * 10.02, 10.2, out);
+        for (let i = -1; i <= 1; i++) box('steel', [0.45, 0.16, 3.6], k * 10.05, 10.2 + i * 0.72, out);
+      }
+      box('steel', [0.3, 4.2, 2.2], k * 10.05, 4.7, -10.7);
+      box('lamp', [0.35, 0.3, 0.9], k * 10.1, 7.3, -10.7);
+      box('steel', [0.16, 0.16, 26], k * 9.7, 18.1, -10);
+      for (let out = -22; out <= 2; out += 4) box('steel', [0.14, 1.1, 0.14], k * 9.7, 17.6, out);
+    }
     box('stone', [20, 4, 26], 0, 15, -10);
     box('stone', [22, 1, 1.4], 0, 17.2, 2.7);
     box('dark', [14, 28, 0.4], 0, -1, -1.5);

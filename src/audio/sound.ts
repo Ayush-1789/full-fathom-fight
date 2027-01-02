@@ -302,7 +302,7 @@ export class Sound {
       case 'diveDenied': if (own) this.tone(190, 130, 0.14, 0.2, 'square'); break;
       case 'fire': this.play(any('cannon1', 'cannon2'), own ? 0.5 : 0.75); this.tone(130, 38, 0.16, own ? 0.55 : 0.3, 'sine'); break;
       case 'shotSplash': this.play(splash, 0.5, 1.25); break;
-      case 'shotBlocked': this.play(any('explosion1', 'explosion2'), 0.4, 1.3); break;
+      case 'shotBlocked': this.play(any('explosion1', 'explosion2'), 0.4, 1.3); if (own) this.tone(1250, 760, 0.06, 0.09, 'triangle'); break;
       case 'hit':
         this.play(any('hullHit1', 'hullHit2'), 0.9, own ? 0.8 : 1);
         if (e.cause === 'cannon') this.play('explosion2', 0.5, 1.15);
