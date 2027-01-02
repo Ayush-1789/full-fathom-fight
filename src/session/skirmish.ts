@@ -117,7 +117,8 @@ export class Skirmish {
     const random = seededRandom(this.world.seed + this.world.round * 131);
     const people = this.others.map((s) => s.driver.boatId), party = this.demo ? null : this.party;
     const free = this.ids.filter((id) => !people.includes(id));
-    const ids = free.slice(0, party ? (party.bots ? free.length : 0) : this.settings.count);
+    // Only a few behind the menu, so the player's boat has room.
+    const ids = free.slice(0, party ? (party.bots ? free.length : 0) : this.demo ? Math.min(3, this.settings.count) : this.settings.count);
     for (const b of this.bots) if (!ids.includes(b.boatId) && !people.includes(b.boatId)) this.world.removeBoat(b.boatId);
     this.bots = this.bots.filter((b) => ids.includes(b.boatId));
     for (const id of ids) {

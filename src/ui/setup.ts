@@ -42,7 +42,9 @@ const make = (tag: string, className: string, text = '') => {
 
 interface Choice { boat: BoatType; mode: MatchMode; map: MapId; weather: Weather }
 
-/** The screen before a match: how to fight and in which boat. The boat itself shows behind it. */
+export const photoOf = (map: MapId) => `url(cards/${map}.jpg)`;
+
+/** What the next match is like, and the page that picks it. The title page shows it too, and picks the boat. */
 export class Setup {
   readonly choice: Choice = { boat: 'balanced', mode: 'solo', map: 'harbour', weather: 'day' };
 
@@ -57,7 +59,11 @@ export class Setup {
     this.row('modes', 'mode', MODES);
     this.row('maps', 'map', PLACES);
     this.row('weathers', 'weather', WEATHERS);
-    this.row('boats', 'boat', BOATS);
+    for (const b of get('maps').children as unknown as HTMLElement[]) {
+      const photo = make('i', 'photo'), name = make('span', '', b.textContent!);
+      photo.style.backgroundImage = photoOf(b.dataset.value as MapId);
+      b.replaceChildren(photo, name);
+    }
     for (const [label] of STATS) {
       const bar = make('div', 'bar');
       bar.append(make('i', ''));
@@ -70,24 +76,37 @@ export class Setup {
     for (const value of Object.keys(options) as Choice[K][]) {
       const b = make('button', '', options[value].name);
       b.dataset.value = value;
-      b.addEventListener('click', () => {
-        this.choice[key] = value;
-        try { localStorage.setItem(STORE, JSON.stringify(this.choice)); } catch { /* Not saved. */ }
-        this.show();
-        this.onChange(this.choice);
-      });
+      b.addEventListener('click', () => this.pick(key, value));
       get(id).append(b);
     }
   }
 
+  private pick<K extends keyof Choice>(key: K, value: Choice[K]): void {
+    this.choice[key] = value;
+    try { localStorage.setItem(STORE, JSON.stringify(this.choice)); } catch { /* Not saved. */ }
+    this.show();
+    this.onChange(this.choice);
+  }
+
+  /** The next boat, or the one before. */
+  turn(way: 1 | -1): void {
+    const all = Object.keys(BOATS) as BoatType[];
+    this.pick('boat', all[(all.indexOf(this.choice.boat) + way + all.length) % all.length]!);
+  }
+
   private show(): void {
     const { boat, mode, map, weather } = this.choice, { boats } = this.config;
-    for (const [id, value] of [['modes', mode], ['maps', map], ['weathers', weather], ['boats', boat]] as const) {
+    for (const [id, value] of [['modes', mode], ['maps', map], ['weathers', weather]] as const) {
       for (const b of get(id).children as unknown as HTMLElement[]) b.setAttribute('aria-pressed', String(b.dataset.value === value));
     }
     get('mode-line').textContent = MODES[mode].line;
     get('map-line').textContent = `${PLACES[map].line} ${WEATHERS[weather].line}`;
-    get('boat-line').textContent = BOATS[boat].line;
+    get('boat-name').textContent = BOATS[boat].name;
+    get('boat-line').textContent = BOATS[boat].line.slice(0, -1);
+    get('match-photo').style.backgroundImage = photoOf(map);
+    get('match-map').textContent = PLACES[map].name;
+    get('match-mode').textContent = MODES[mode].name;
+    get('match-weather').textContent = WEATHERS[weather].name;
     const fills = get('boat-stats').querySelectorAll<HTMLElement>('i');
     STATS.forEach(([, k], i) => {
       const most = Math.max(...Object.values(boats).map((b) => b[k]));

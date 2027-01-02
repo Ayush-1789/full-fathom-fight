@@ -12,6 +12,9 @@ export type View = 'play' | 'menu' | 'over' | 'replay';
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(60, 1, 0.8, 4000);
   shakeScale = 1;
+  /** Behind the menu: how far the player turned the view, and whether a panel covers the left half. */
+  spun = 0;
+  aside = false;
   private heading = 0;
   private height = 0;
   private distance = 13;
@@ -20,6 +23,7 @@ export class CameraRig {
   private ready = false;
   private shift = 0;
   private bank = 0;
+  private circled = 0;
   /** Seconds since the boat went over the dam. */
   private falling = 0;
 
@@ -77,7 +81,10 @@ export class CameraRig {
     }
     const off = Math.atan2(Math.sin(want - this.heading), Math.cos(want - this.heading));
     this.heading += off * damp(4.5);
-    if (view === 'menu') this.heading = 3.75 + Math.sin(time * 0.07) * 0.5;
+    if (view === 'menu') {
+      this.circled += dt * 0.085;
+      this.heading = 3.75 + this.circled + this.spun;
+    }
     if (view === 'over') this.heading += dt * 0.12;
 
     this.height += (b.y - this.height) * damp(b.airborne ? 5 : 3);
@@ -99,7 +106,7 @@ export class CameraRig {
       const { down, out } = plunge(this.falling), up = 1 - Math.exp(-2.4 * this.falling);
       this.camera.position.set(b.x * (1 - up) + (b.x + 3) * up, b.y + 4.5 + 2.5 * up, b.z - 9 + 18 * up);
       this.camera.lookAt(b.x, b.y - down, b.z + out);
-    } else this.camera.lookAt(b.x + sin * (orbiting ? 0 : 7), this.height + (orbiting ? 1.5 : 1.7), b.z + cos * (orbiting ? 0 : 7));
+    } else this.camera.lookAt(b.x + sin * (orbiting ? 0 : 7), this.height + (view === 'menu' ? 0.6 - this.shift * 4.7 : orbiting ? 1.5 : 1.7), b.z + cos * (orbiting ? 0 : 7));
 
     // Lean slightly with turns, and tremble at full boost.
     this.bank += (clamp(b.yawRate, -2, 2) * speed * 0.035 - this.bank) * damp(4);
@@ -112,8 +119,9 @@ export class CameraRig {
       this.camera.position.y += Math.sin(time * 83) * s * 0.6;
       this.camera.rotateZ(Math.sin(time * 67) * s * 0.03);
     }
-    // On the title screen the boat sits to the right of the menu.
-    const shift = view === 'menu' && innerWidth > 640 && innerWidth > innerHeight * 1.35 ? -0.17 : 0;
+    // Beside a panel the boat moves to the right.
+    const wish = view === 'menu' && this.aside && innerWidth > 640 && innerWidth > innerHeight * 1.35 ? -0.19 : 0;
+    const shift = view !== 'menu' || Math.abs(wish - this.shift) < 0.001 ? wish : this.shift + (wish - this.shift) * damp(5);
     if (Math.abs(this.camera.fov - this.fov) > 0.01 || shift !== this.shift) {
       this.shift = shift;
       this.camera.fov = this.fov;

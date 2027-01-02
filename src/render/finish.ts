@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clamp } from '../core/math';
 
 const QUAD = `varying vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
 const pass = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string) =>
@@ -34,17 +35,21 @@ export class Finish {
       gl_FragColor = vec4(c, 1.);
     }`);
   private readonly grade = pass(
-    { uPicture: { value: null }, uGlow0: { value: null }, uGlow1: { value: null }, uGlow2: { value: null }, uGlowPower: { value: 0.3 }, uTime: { value: 0 }, uRush: { value: 0 }, uUnder: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 } }, `
-    varying vec2 vUv; uniform sampler2D uPicture, uGlow0, uGlow1, uGlow2; uniform float uTime, uRush, uUnder, uGlowPower, uSharp; uniform vec2 uTexel;
+    { uPicture: { value: null }, uGlow0: { value: null }, uGlow1: { value: null }, uGlow2: { value: null }, uGlowPower: { value: 0.3 }, uTime: { value: 0 }, uRush: { value: 0 }, uSharpAt: { value: new THREE.Vector2(0.5, 0.5) }, uUnder: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uSharp: { value: 0 } }, `
+    varying vec2 vUv; uniform sampler2D uPicture, uGlow0, uGlow1, uGlow2; uniform float uTime, uRush, uUnder, uGlowPower, uSharp; uniform vec2 uTexel, uSharpAt;
     vec3 soft(vec2 uv){ vec3 c = texture2D(uPicture, uv).rgb; return c / (1. + max(c.r, max(c.g, c.b))); }
     vec3 film(vec3 x){ return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
     void main(){
       vec2 c = vUv - .5; float r = dot(c, c);
       vec3 col = vec3(0.);
       if (uRush > .01) {
-        // Edges smear outwards during a boost.
-        for (int i = 0; i < 6; i++) col += texture2D(uPicture, .5 + c * (1. - float(i) * .012 * uRush * smoothstep(.02, .4, r))).rgb;
-        col /= 6.;
+        // Motion blur during a boost: the picture streaks away from the boat, which stays sharp itself. A different start in every pixel turns the copies into one smooth streak.
+        vec2 from = vUv - uSharpAt; float streak = smoothstep(.20, .95, length(from * vec2(uTexel.y / uTexel.x, 1.))) * uRush;
+        if (streak > .01) {
+          float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+          for (int i = 0; i < 8; i++) col += texture2D(uPicture, vUv - from * (.125 * streak * (float(i) + start) / 8.)).rgb;
+          col /= 8.;
+        } else col = texture2D(uPicture, vUv).rgb;
       } else if (uSharp > 0.) {
         #ifdef SMOOTH_EDGES
           // Finds stair steps from the four corners, and blurs along the edge, never across it. After FXAA by Timothy Lottes.
@@ -105,6 +110,11 @@ export class Finish {
     this.screen.material = material;
     this.renderer.setRenderTarget(to);
     this.renderer.render(this.stage, this.eye);
+  }
+
+  /** During a boost everything blurs away from this place on the screen, 0 to 1 from the lower left. */
+  sharpAt(x: number, y: number): void {
+    (this.grade.uniforms.uSharpAt!.value as THREE.Vector2).set(clamp(x, 0.2, 0.8), clamp(y, 0.2, 0.8));
   }
 
   render(time: number, dt: number, rush: number, under: number): void {

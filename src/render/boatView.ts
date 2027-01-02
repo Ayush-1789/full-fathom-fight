@@ -14,6 +14,8 @@ const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 /** Draws one boat: wave tilt, leaning, and the dark outline its own diver sees. */
 export class BoatView {
+  /** Protected boats blink in a match, but not behind the menu. */
+  static steady = false;
   readonly group = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly outline = new THREE.Group();
@@ -181,7 +183,7 @@ export class BoatView {
     if (this.flag) this.flag.wave.value += dt * (6 + clamp(fwd, 0, 40) * 0.45);
     const hidden = b.submerge > 0.55;
     // Blinks while protected after coming back.
-    this.body.visible = !hidden && (b.safeFor <= 0 || Math.sin(time * 26) > -0.35);
+    this.body.visible = !hidden && (b.safeFor <= 0 || BoatView.steady || Math.sin(time * 26) > -0.35);
     this.outline.visible = showOutline && b.submerge > 0.3;
     this.outlineColor.opacity = clamp((b.submerge - 0.3) / 0.5, 0, 1) * 0.8;
     this.rimColor.opacity = this.outlineColor.opacity > 0.5 ? 1 : 0;

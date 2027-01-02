@@ -19,7 +19,8 @@ export class CareerScreen {
     get('career-forget').addEventListener('click', () => { career.forgive(); this.show(); });
   }
 
-  show(): void {
+  show(tab = this.tab): void {
+    this.tab = tab;
     const { career } = this, { data, next } = career;
     get('career').dataset.tab = this.tab;
     for (const b of get('career-tabs').children as unknown as HTMLElement[]) b.setAttribute('aria-pressed', String(b.dataset.value === this.tab));

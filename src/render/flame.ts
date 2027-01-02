@@ -21,7 +21,7 @@ function makeRibbon(): THREE.BufferGeometry {
   return ribbon;
 }
 
-/** The flames behind the two jets of a boat: white-blue with bright knots at the nozzle, then yellow, torn and orange at the end. */
+/** The short, hot flames behind the two jets of a boat: white-blue with bright knots at the nozzle and a torn orange rim. */
 export class JetFlames {
   readonly group = new THREE.Group();
   private readonly uniforms = { uPower: { value: 0 }, uAge: { value: 9 }, uBend: { value: 0 }, uTime: { value: 0 }, uNoise: noiseMap };
@@ -37,14 +37,14 @@ export class JetFlames {
           vec3 foot = (modelMatrix * vec4(0., .03, 0., 1.)).xyz, back = normalize((modelMatrix * vec4(0., 0., -1., 0.)).xyz), right = normalize((modelMatrix * vec4(1., 0., 0., 0.)).xyz), at;
           float part = position.y, pop = exp(-uAge * 7.), reach;
           if (part > 1.5) {
-            reach = (.35 + .5 * uPower + 1.5 * pop) * (.88 + .28 * gn(vec2(uTime * 21., 3.)));
-            at = foot + back * (.3 + .35 * uPower) + (vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * position.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * position.z) * reach;
+            reach = (.30 + .34 * uPower + .9 * pop) * (.88 + .28 * gn(vec2(uTime * 21., 3.)));
+            at = foot + back * (.15 + .2 * uPower) + (vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * position.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * position.z) * reach;
           } else {
             // Shoots out when it lights, then breathes. The end swings after the boat.
-            float t = position.z, wide = mix(.78, .21, part) * (.45 + .5 * uPower);
-            reach = mix(5.4, 3.1, part) * uPower * (1. + .55 * pop) * (.9 + .2 * gn(vec2(uTime * 19., part * 7. + 1.)));
-            at = foot + back * (reach * t) + right * ((uBend * t * t + (gn(vec2(uTime * 9. - t * 2.5, 5.)) - .5) * .7 * t) * uPower);
-            at.y += t * t * .7 * uPower;
+            float t = position.z, wide = mix(.50, .19, part) * (.45 + .5 * uPower);
+            reach = mix(1.55, 1.25, part) * uPower * (1. + .55 * pop) * (.9 + .2 * gn(vec2(uTime * 19., part * 7. + 1.)));
+            at = foot + back * (reach * t) + right * ((uBend * t * t + (gn(vec2(uTime * 9. - t * 2.5, 5.)) - .5) * .25 * t) * uPower * .4);
+            at.y += t * t * .12 * uPower;
             at += normalize(cross(back, normalize(cameraPosition - at))) * (position.x * wide);
           }
           vP = vec3(position.x, position.z, part); vOn = vec2(min(uPower * 4., 1.), clamp(uPower - .45, 0., 1.));

@@ -29,6 +29,8 @@ import { Tally } from './session/tally';
 import { Tutorial } from './session/tutorial';
 import { packLook, type Challenge } from './data/looks';
 import { CareerScreen, times } from './ui/careerScreen';
+import { TitleScreen } from './ui/title';
+import { BoatView } from './render/boatView';
 import { Coach } from './ui/coach';
 import { ControlsScreen } from './ui/controlsScreen';
 import { Haptics } from './ui/haptics';
@@ -119,6 +121,14 @@ function choosePlace(lesson = false): boolean {
 }
 
 const careerScreen = new CareerScreen(career, () => setOwnLook(packLook(career.look)));
+const title = new TitleScreen(career, (share) => { renderer.rig.spun -= share * 5; });
+/** The next boat comes up in a burst of water where the last one was. */
+function swapBoat(way: 1 | -1): void {
+  setup.turn(way);
+  title.showStats(5);
+  const b = world.boats.find((o) => o.id === PLAYER);
+  if (b) renderer.onEvent({ type: 'surfaced', boat: b.id, x: b.x, z: b.z, time: 0, distance: 0 }, session.frame());
+}
 
 type Mode = 'loading' | 'title' | 'setup' | 'career' | 'friends' | 'lobby' | 'playing' | 'paused' | 'over';
 let mode: Mode = 'loading';
@@ -129,6 +139,10 @@ function setMode(next: Mode): void {
   mode = next;
   document.body.dataset.mode = mode;
   setShake();
+  const inMenu = mode !== 'playing' && mode !== 'paused' && mode !== 'over';
+  BoatView.steady = inMenu;
+  renderer.rig.aside = inMenu && mode !== 'title' && mode !== 'setup';
+  if (mode === 'title') title.show();
   if (mode === 'paused') text('frames', pace ? `${Math.round(1000 / pace)} fps, ${renderer.drawn}` : '');
   player.enabled = mode === 'playing';
   panel?.show(mode === 'playing' || mode === 'paused');
@@ -203,8 +217,11 @@ function toMenu(to: 'title' | 'setup' | 'friends' | 'lobby' = 'title'): void {
 }
 
 const press = (id: string, act: () => void) => el(id).addEventListener('click', act);
-press('play', () => setMode('setup'));
-press('career-open', () => { careerScreen.show(); setMode('career'); });
+press('play', () => begin('fight'));
+press('match-open', () => setMode('setup'));
+press('boat-before', () => swapBoat(-1));
+press('boat-after', () => swapBoat(1));
+for (const [id, tab] of [['career-open', 'record'], ['rank', 'record'], ['goal', 'record'], ['paint-open', 'looks']] as const) press(id, () => { careerScreen.show(tab); setMode('career'); });
 press('career-back', () => setMode('title'));
 press('start', () => begin('fight'));
 press('setup-back', () => setMode('title'));
@@ -535,11 +552,11 @@ addEventListener('keydown', (e) => {
   if (mode === 'career') { if (e.code === 'Escape') setMode('title'); return; }
   if (mode === 'title' || mode === 'setup' || mode === 'over') {
     if (mode === 'setup' && e.code === 'Escape') setMode('title');
+    if (mode === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) swapBoat(e.code === 'ArrowLeft' ? -1 : 1);
     // A button chosen with Tab gets the key instead.
     if ((e.code === 'Enter' || (e.code === 'Space' && mode !== 'over')) && !(document.activeElement instanceof HTMLButtonElement)) {
       e.preventDefault();
-      if (mode === 'title') setMode('setup');
-      else if (!online.on) begin('fight');
+      if (!online.on) begin('fight');
       else online.start();
     }
     return;
@@ -634,6 +651,11 @@ function frame(now: number): void {
   // Not in the first seconds, while things still load.
   if (mode === 'playing' && world.matchTime > 4) pace += (dt * 1000 - pace) * (pace ? Math.min(1, dt / 4) : 1);
   holdToRestart(dt);
+  // Nobody can spoil the portrait behind the menu.
+  if (mode === 'title' || mode === 'setup' || mode === 'career') {
+    const own = world.boats.find((b) => b.id === PLAYER);
+    if (own && !own.sunk) Object.assign(own, { health: config.boats[own.type].health, safeFor: 0.5, diveCooldown: Math.max(own.diveCooldown, 1) });
+  }
   // A match with friends goes on behind the pause menu.
   if (mode === 'loading' || (mode === 'paused' && !online.on)) return;
 

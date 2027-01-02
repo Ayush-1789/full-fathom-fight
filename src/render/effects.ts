@@ -672,12 +672,16 @@ export class Effects {
 
     const flame = b.boostTime > 0;
     const color = b.driftCharge >= handling.driftLargeCharge ? HOT : COLD;
-    if (flame) {
-      // Tongues of fire that come off the jets and stay behind, so the flame bends when the boat turns.
-      const full = b.boostPower > handling.boostSmall;
-      for (const s of [-1, 1]) if (Math.random() < (full ? 0.75 : 0.5)) emit(Look.Flame, -5.2 - Math.random() * (full ? 3 : 1.8), s * (0.6 + Math.random() * 0.15), 0.4 + Math.random() * 0.25, rnd(0.4), 0.5 + Math.random(), 0.42, (full ? 0.85 : 0.6) + Math.random() * 0.4, 0.16 + Math.random() * 0.16, { color: FIRE, alpha: 0.8, grow: 1.6, gravity: -4, drag: 0.8, aim: -1 });
-      if (Math.random() < (full ? 0.45 : 0.2)) emit(Look.Smoke, -8.5 - Math.random() * 2, rnd(0.8), 0.9, rnd(0.6), 1.2 + Math.random(), 0.3, 0.5, 0.6 + Math.random() * 0.5, { color: GREY, alpha: 0.22, grow: 2.2, gravity: -1, drag: 1.2 });
-      if (Math.random() < 0.5) emit(Look.Spark, -5.5, rnd(0.7), 0.5, rnd(3), 1 + Math.random() * 4, 0.35, 0.035, 0.5 + Math.random() * 0.4, { color: HOT, drag: 1.2 });
+    if (flame && !b.airborne) {
+      // The power shows in the water: two jets that shoot back and rise into a tail behind the boat, and higher sheets at the bow.
+      const k = b.boostPower > handling.boostSmall ? 1.25 : 1;
+      for (const s of [-1, 1]) {
+        emit(Look.Spray, -5.4 - Math.random() * 0.8, s * (0.62 + rnd(0.12)), 0.15, s * (0.5 + rnd(0.5)), (2.2 + Math.random() * 2.4) * k, 0.34, 0.26 + Math.random() * 0.22, 0.55 + Math.random() * 0.2, { alpha: 0.85, grow: 2 });
+        if (Math.random() < 0.6) emit(Look.Spray, 1.9 + rnd(0.5), s * 1.1, 0, s * (5 + Math.random() * 4.5), (2.4 + Math.random() * 3) * k, 0.6, 0.3 + Math.random() * 0.3, 0.6 + Math.random() * 0.25, { alpha: 0.85, grow: 1.2 });
+      }
+      for (let i = 0; i < 2; i++) emit(Look.Spray, -7.2 - Math.random() * 1.5, rnd(0.6), 0.1, rnd(1.3), (5.5 + Math.random() * 4.5) * k, 0.22, 0.32 + Math.random() * 0.42, 0.8 + Math.random() * 0.35, { alpha: 0.7, grow: 1.6 });
+      if (Math.random() < 0.7) emit(Look.Mist, -8.5, rnd(0.8), 1, rnd(1.2), (3 + Math.random() * 2.5) * k, 0.3, 1, 1.2, { alpha: 0.24, grow: 2.6, gravity: 2, drag: 1.2 });
+      if (Math.random() < 0.25) emit(Look.Spark, -5.5, rnd(0.7), 0.5, rnd(3), 1 + Math.random() * 4, 0.35, 0.035, 0.5 + Math.random() * 0.4, { color: HOT, drag: 1.2 });
     }
     if (b.airborne) {
       if (Math.random() < 0.7) emit(Look.Spray, rnd(3), rnd(1), -0.4, rnd(1), -1, 0.6, 0.18, 0.5);
@@ -691,8 +695,8 @@ export class Effects {
       if (Math.random() < speed * speed * 0.3) emit(Look.Mist, 0, side * 1.5, 0.2, side * 3, 1.2, 0.45, 0.6, 0.9, { grow: 1.8, alpha: 0.16, gravity: 2, drag: 1.3 });
     }
     // Jet wash: a low plume behind the stern
-    if (speed > 0.3) {
-      emit(Look.Spray, -4, rnd(0.8), 0.05, rnd(0.9), (1.6 + Math.random() * 2) * (flame ? 1.9 : 1), 0.2, 0.3 + Math.random() * 0.35, 0.55, { grow: 1.2, alpha: 0.6 * speed });
+    if (speed > 0.3 && !flame) {
+      emit(Look.Spray, -4, rnd(0.8), 0.05, rnd(0.9), 1.6 + Math.random() * 2, 0.2, 0.3 + Math.random() * 0.35, 0.55, { grow: 1.2, alpha: 0.6 * speed });
       if (Math.random() < 0.4) emit(Look.Mist, -4.5, rnd(0.8), 0.3, rnd(1), 1.4, 0.25, 0.8, 1.1, { grow: 2, alpha: 0.16 * speed, gravity: 1.5, drag: 1.2 });
     }
     if (b.drifting) {

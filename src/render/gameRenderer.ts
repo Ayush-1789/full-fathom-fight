@@ -61,6 +61,7 @@ export class GameRenderer {
   private readonly scene = new THREE.Scene();
   private readonly foam: FoamField;
   private readonly film = new OilFilm(FIELD_HALF);
+  private readonly boatAt = new THREE.Vector3();
   private readonly tint: WakeTint;
   private readonly levels: typeof QUALITY | typeof PHONE_QUALITY;
   private readonly water: Water;
@@ -323,6 +324,8 @@ export class GameRenderer {
         return { x: o.x, z: o.z, heading: o.heading, size: 1 + gap * 0.06, strength: (1 - o.submerge) * clamp(0.6 - gap * 0.05, 0.25, 0.6) };
       });
     this.water.update(time, this.foam.texture, shadows);
-    this.finish.render(time, dt, b.boostTime > 0 ? 1 : 0, isUnder(b) && !b.sunk ? 1 : 0);
+    const on = this.boatAt.set(b.x, b.y + 1, b.z).project(this.rig.camera);
+    this.finish.sharpAt(on.x / 2 + 0.5, on.y / 2 + 0.5);
+    this.finish.render(time, dt, b.boostTime > 0 && !b.sunk ? (b.boostPower > this.world.config.handling.boostSmall ? 1 : 0.75) : 0, isUnder(b) && !b.sunk ? 1 : 0);
   }
 }
