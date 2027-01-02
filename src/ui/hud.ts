@@ -244,18 +244,21 @@ export class Hud {
   /** Where the names of boats are now. */
   private tags: { x: number; y: number; half: number; high: number }[] = [];
 
-  /** Places the names. One that would cover the name of a boat moves above it. Under big text or another name it moves down. */
+  /** Places the names. One that would cover big text or another name moves to the nearest free place above or below. */
   private placePins(dt: number): void {
-    const taken = [...this.taken];
+    const taken = [...this.taken, ...this.tags.map((t) => ({ left: t.x - t.half, right: t.x + t.half, top: t.y - t.high, bottom: t.y }))];
     for (const { e, x, y } of this.pins.sort((a, b) => a.y - b.y)) {
       const half = e.textContent!.length * 3.9 + 8, high = 27;
-      let low = y;
-      for (const t of this.tags) if (x + half > t.x - t.half && x - half < t.x + t.half && low > t.y - t.high && low - high < t.y) low = t.y - t.high - 1;
-      for (let again = true; again;) {
-        const t = taken.find((o) => x + half > o.left && x - half < o.right && low > o.top && low - high < o.bottom);
-        again = !!t;
-        if (t) low = t.bottom + high + 1;
-      }
+      const free = (down: boolean): number => {
+        let low = y;
+        for (let n = 0; n < 12; n++) {
+          const t = taken.find((o) => x + half > o.left && x - half < o.right && low > o.top && low - high < o.bottom);
+          if (!t) break;
+          low = down ? t.bottom + high + 1 : t.top - 1;
+        }
+        return low;
+      };
+      const above = free(false), below = free(true), low = above - high < 8 || below - y < (y - above) * 0.6 ? below : above;
       taken.push({ left: x - half, right: x + half, top: low - high, bottom: low });
       const before = this.drops.get(e) ?? low - y, drop = before + (low - y - before) * Math.min(1, dt * 14);
       this.drops.set(e, drop);
