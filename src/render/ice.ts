@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, seededRandom } from '../core/math';
 import type { Piece } from '../core/scenery';
 import { waterDepth } from '../core/terrain';
@@ -16,6 +16,27 @@ const iceMaterial = () => outdoor(new THREE.MeshStandardMaterial({ roughness: 0.
 const shared: { ice?: THREE.MeshStandardMaterial } = {};
 const ice = () => (shared.ice ??= iceMaterial());
 
+const balls = new Map<number, THREE.BufferGeometry>();
+/** A ball whose triangles share their corners, so light runs smoothly over what is made from it. */
+function ball(detail: number): THREE.BufferGeometry {
+  let b = balls.get(detail);
+  if (!b) {
+    const g = new THREE.IcosahedronGeometry(1, detail);
+    g.deleteAttribute('uv');
+    g.deleteAttribute('normal');
+    balls.set(detail, (b = mergeVertices(g, 1e-4)));
+  }
+  return b.clone();
+}
+
+const dice = (x: number, y: number, z: number) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+/** Soft random lumps, one per metre, from 0 to 1. */
+function lumps(x: number, y: number, z: number): number {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), ease = (t: number) => t * t * (3 - 2 * t), a = ease(x - i), b = ease(y - j), c = ease(z - k);
+  const edge = (m: number, n: number) => dice(i, j + m, k + n) * (1 - a) + dice(i + 1, j + m, k + n) * a;
+  return (edge(0, 0) * (1 - b) + edge(1, 0) * b) * (1 - c) + (edge(0, 1) * (1 - b) + edge(1, 1) * b) * c;
+}
+
 /** A block of ice cut by flat breaks. About `r` wide at the waterline, with its top at `top`. */
 function berg(r: number, top: number, seed: number, stretch = 1, detail = 9): THREE.BufferGeometry {
   const random = seededRandom(seed);
@@ -31,16 +52,22 @@ function berg(r: number, top: number, seed: number, stretch = 1, detail = 9): TH
     cuts.push({ n: new THREE.Vector3(Math.sin(a) * tilt, 1, Math.cos(a) * tilt).normalize(), d: top * (i === 0 ? 1 : 0.86 + random() * 0.3) });
   }
   cuts.push({ n: new THREE.Vector3(0, -1, 0), d: 4 });
-  const g = new THREE.IcosahedronGeometry(1, detail);
-  const p = g.getAttribute('position'), v = new THREE.Vector3();
+  const g = ball(detail), p = g.getAttribute('position'), v = new THREE.Vector3();
+  const rough = (x: number, y: number, z: number) => lumps(x + seed * 3.7, y, z - seed * 1.9) - 0.5;
   for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).normalize();
+    v.fromBufferAttribute(p, i);
     let reach = Infinity;
     for (const { n, d } of cuts) { const k = v.dot(n); if (k > 0.01) reach = Math.min(reach, d / k); }
     v.multiplyScalar(reach);
-    // Rough faces. The same point always moves the same way, so the skin stays closed.
-    const wobble = Math.sin(v.x * 1.9 + v.y * 1.3 + seed) * Math.sin(v.z * 2.1 - v.y * 0.9) * 0.2 + Math.sin(v.x * 5.1 + v.z * 4.3 + v.y * 6.1) * 0.07;
-    v.x += wobble * (v.x / r); v.z += wobble * (v.z / r); v.y += wobble * 0.7;
+    // Melted and broken: wide hollows, channels where water ran down, and a ragged top.
+    const { x, y, z } = v, flat = Math.hypot(x, z) || 1, side = Math.min(1, flat / (r * 0.5));
+    const channels = rough(x * 0.62, y * 0.1, z * 0.62), hollows = rough(x * 0.24, y * 0.2, z * 0.24), chips = rough(x * 1.3, y * 1.1, z * 1.3);
+    // The sea eats a groove into it at the waterline, and leaves a foot below.
+    const groove = Math.exp(-(((y - 0.9) / 0.8) ** 2)) * 0.45 - Math.exp(-(((y + 1.3) / 0.9) ** 2)) * 0.5;
+    const out = (hollows * r * 0.3 + channels * 1.5 + chips * 0.55 - groove) * side;
+    v.x += (x / flat) * out;
+    v.z += (z / flat) * out;
+    if (y > 0) v.y += (hollows * 2.2 + chips * 0.9 + channels * 0.8) * Math.min(1, y / (top * 0.6)) * Math.min(1.3, top / 9);
     p.setXYZ(i, v.x * stretch, v.y, v.z);
   }
   g.computeVertexNormals();
@@ -186,7 +213,9 @@ function nearer(poly: P2[], a: P2, b: P2): P2[] {
 export function makeFloe(o: Extract<ObstacleConfig, { kind: 'circle' }>): PieceView {
   const random = seededRandom(Math.abs(Math.round(o.x * 31 + o.z * 17)));
   const rim: P2[] = [];
-  for (let i = 0; i < 15; i++) { const a = (i / 15) * Math.PI * 2, r = o.r * (0.88 + random() * 0.18); rim.push([Math.sin(a) * r, Math.cos(a) * r]); }
+  // A broken edge: wide bays and capes, with small bites out of them.
+  const turn = random() * 6.283;
+  for (let i = 0; i < 34; i++) { const a = ((i + random() * 0.5) / 34) * Math.PI * 2, r = o.r * (0.93 + 0.06 * Math.sin(a * 3 + turn) + 0.045 * Math.sin(a * 5 - turn * 2) + (random() - 0.5) * 0.085); rim.push([Math.sin(a) * r, Math.cos(a) * r]); }
   const seeds: P2[] = Array.from({ length: 7 }, (_, i) => { const a = i * 0.9 + random() * 0.6, r = i === 0 ? 0 : o.r * (0.45 + random() * 0.4); return [Math.sin(a) * r, Math.cos(a) * r]; });
 
   const object = new THREE.Group();

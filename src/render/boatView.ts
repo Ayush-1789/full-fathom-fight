@@ -5,10 +5,11 @@ import { isUnder } from '../core/dive';
 import type { BoatState, BoatType } from '../core/types';
 import type { World } from '../core/world';
 import { readLook } from '../data/looks';
+import { JetFlames } from './flame';
 import { makeGunboat } from './gunboat';
 import { makeFlag, type Flag } from './livery';
 
-const SOOT = new THREE.Color('#0d0c0b');
+const SOOT = new THREE.Color('#0d0c0b'), FLASH = new THREE.Color(0.34, 0.13, 0.04);
 const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 /** Draws one boat: wave tilt, leaning, and the dark outline its own diver sees. */
@@ -19,7 +20,7 @@ export class BoatView {
   private readonly outlineColor = new THREE.MeshBasicMaterial({ color: '#031018', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   private readonly rimColor = new THREE.MeshBasicMaterial({ color: '#58d8ff', transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   private readonly jets: THREE.MeshStandardMaterial;
-  private readonly paint: { material: THREE.MeshStandardMaterial; fresh: THREE.Color; glow: number }[];
+  private readonly paint: { material: THREE.MeshStandardMaterial; fresh: THREE.Color; lamp: THREE.Color; glow: number }[];
   private readonly lamps: { material: THREE.MeshStandardMaterial; glow: number }[] = [];
   private burnt = -1;
   private pitch = 0;
@@ -29,6 +30,8 @@ export class BoatView {
   private down = 0;
   private dim = 0;
   private readonly flag: Flag | null;
+  private readonly flames = new JetFlames();
+  private struck = 0;
 
   /** The player's own boat has an outline that shows while diving. Others show theirs only in a searchlight. */
   constructor(private readonly world: World, readonly color: string, own: boolean, readonly type: BoatType, readonly look = '') {
@@ -37,7 +40,7 @@ export class BoatView {
 
     const { model, jets, paint } = makeGunboat(color, own, type, look);
     this.jets = jets;
-    this.paint = paint.map((material) => ({ material, fresh: material.color.clone(), glow: material.emissiveIntensity }));
+    this.paint = paint.map((material) => ({ material, fresh: material.color.clone(), lamp: material.emissive.clone(), glow: material.emissiveIntensity }));
     this.body.add(model);
     const seen = new Set<THREE.Material>([jets, ...paint]);
     model.traverse((o) => {
@@ -69,6 +72,7 @@ export class BoatView {
     // After the outline, which stays the plain shape of the hull.
     this.flag = makeFlag(readLook(look));
     if (this.flag) this.body.add(this.flag.group);
+    this.body.add(this.flames.group);
   }
 
   /** The wreck lifts its bow, rolls over and slides under. */
@@ -101,6 +105,11 @@ export class BoatView {
     this.squashSpeed -= amount;
   }
 
+  /** The hull lights up for a moment when something hits it. */
+  hit(how: number): void {
+    this.struck = Math.max(this.struck, how);
+  }
+
   /** Blackens the paint. 0 is fresh, 1 is nearly sunk. */
   private scorch(amount: number): void {
     if (Math.abs(amount - this.burnt) < 0.01) return;
@@ -108,10 +117,21 @@ export class BoatView {
     for (const p of this.paint) p.material.color.lerpColors(p.fresh, SOOT, amount * 0.72);
   }
 
+  private glowOf(dt: number): void {
+    const hot = this.struck * this.struck;
+    for (const p of this.paint) {
+      const m = p.material;
+      if (hot > 0) m.emissive.copy(p.lamp).multiplyScalar(p.glow).add(FLASH.clone().multiplyScalar(hot));
+      else m.emissive.copy(p.lamp);
+      m.emissiveIntensity = hot > 0 ? 1 : p.glow * (1 - this.burnt * 0.8) * (1 - this.dim);
+    }
+    this.struck = this.struck < 0.02 ? 0 : this.struck * Math.exp(-11 * dt);
+  }
+
   update(b: BoatState, time: number, dt: number, showOutline: boolean, dark = false): void {
     const { handling, boats } = this.world.config;
     this.scorch(clamp(1 - b.health / boats[b.type].health, 0, 1) ** 1.3);
-    if (b.sunk) { this.goDown(b, time, dt); return; }
+    if (b.sunk) { this.flames.update(0, false, 0, time, dt); this.glowOf(dt); this.goDown(b, time, dt); return; }
     this.down = 0;
     const sin = Math.sin(b.heading), cos = Math.cos(b.heading);
     const fwd = b.vx * sin + b.vz * cos;
@@ -151,8 +171,12 @@ export class BoatView {
     // Lamps go out of sight with the boat in a storm.
     this.dim += ((dark ? 1 : 0) - this.dim) * damp(3, dt);
     for (const l of this.lamps) l.material.emissiveIntensity = l.glow * (1 - this.dim);
-    for (const p of this.paint) p.material.emissiveIntensity = p.glow * (1 - this.burnt * 0.8) * (1 - this.dim);
+    this.glowOf(dt);
     this.jets.emissiveIntensity = b.boostTime > 0 ? 26 : active ? 12 : clamp(fwd / 25, 0, 1) ** 2 * 0.5;
+
+    // The jets spit short flames when a boost is ready, and roar when it goes.
+    const go = isUnder(b) || b.divePhase !== 'surface' ? 0 : b.boostTime > 0 ? (strong ? 1.45 : 1) * Math.min(1, b.boostTime * 4) : b.driftCharge >= driftLargeCharge ? 0.42 : b.driftCharge >= driftSmallCharge ? 0.26 : 0;
+    this.flames.update(go, b.boostTime > 0, b.yawRate * clamp(fwd / 20, 0, 1), time, dt);
 
     if (this.flag) this.flag.wave.value += dt * (6 + clamp(fwd, 0, 40) * 0.45);
     const hidden = b.submerge > 0.55;

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { seededRandom, smoothstep } from '../core/math';
-import { insideLake, waterDepth } from '../core/terrain';
+import { waterDepth } from '../core/terrain';
 import type { DamConfig, MapConfig, ObstacleConfig, SeaState } from '../core/types';
 import { stoneMaterials } from './buildings';
-import { groundHeight } from './ground';
+import { groundHeight, intoLake } from './ground';
 import { glass, glow, mood, NOISE_GLSL, noiseMap, outdoor } from './materials';
 import { Builder, frustum } from './shapes';
 
@@ -352,7 +352,7 @@ export function makeForest(map: MapConfig): THREE.Group {
     const c = Math.cos(a) * 0.25, s = Math.sin(a) * 0.25;
     return { corners: [new V(-c, 0, -s), new V(c, 0, s), new V(c, 1, s), new V(-c, 1, -s)], light: (p: THREE.Vector3) => new V(p.x * 3, 0.6, p.z * 3) };
   });
-  const leaf = (whole: boolean) => outdoor(new THREE.MeshStandardMaterial({ map: paintPine(whole), alphaTest: 0.34, roughness: 1 }), 0);
+  const leaf = (whole: boolean) => outdoor(new THREE.MeshStandardMaterial({ map: paintPine(whole), alphaTest: 0.34, roughness: 1 }), 0, 0, 'leaf');
   const kinds = [
     { geometry: cards(branches), material: leaf(false), at: new Map<string, THREE.Matrix4[]>() },
     { geometry: cards(flat), material: leaf(true), at: new Map<string, THREE.Matrix4[]>() },
@@ -370,7 +370,7 @@ export function makeForest(map: MapConfig): THREE.Group {
     at.set(key, [...(at.get(key) ?? []), m]);
   };
   for (let i = 0; i < 15000; i++) {
-    const x = (random() - 0.5) * 620, z = -330 + random() * 680, far = -insideLake(map, x, z);
+    const x = (random() - 0.5) * 620, z = -330 + random() * 680, far = -intoLake(map, x, z);
     if (far < 2 || far > 150) continue;
     // Clearings, and thinner woods higher up.
     if (Math.sin(x / 23 + 1) * Math.sin(z / 19) + Math.sin(x / 9) * 0.3 > 0.62 + random() * 0.3) continue;

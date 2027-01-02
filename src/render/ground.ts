@@ -20,14 +20,47 @@ const isRock = (o: ObstacleConfig) => o.kind === 'circle' && !o.breaks && !o.id.
 /** Sharp ridges, from 0 to 1. */
 const ridge = (x: number, z: number) => 1 - Math.abs(noise(x, z) * 2 - 1);
 
+const shores = new WeakMap<MapConfig, Float64Array>();
+/** The shoreline of the upper lake, as points along both banks. */
+function shoreline(map: MapConfig): Float64Array {
+  let line = shores.get(map);
+  if (line) return line;
+  const left: number[] = [], right: number[] = [], first = map.basin!.shore[0]![0], { bend } = map.basin!;
+  for (let z = first + 0.2; z < 24; z += 3) {
+    const middle = bend * Math.sin(z / 58);
+    if (insideLake(map, middle, z) <= 0 || insideLake(map, middle - 0.01, z) <= 0) continue;
+    const bank = (way: number) => { let a = 0, b = 260; for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (insideLake(map, middle + way * (m + 0.01), z) > 0) a = m; else b = m; } return middle + way * a; };
+    left.unshift(bank(-1), z); right.push(bank(1), z);
+  }
+  shores.set(map, (line = Float64Array.from([...left, ...right])));
+  return line;
+}
+
+/**
+ * How far a point is inside the lake, negative on land. The rules only need to know where the water
+ * ends, and their number jumps behind the upper end of the lake. The mountains need a true distance.
+ */
+export function intoLake(map: MapConfig, x: number, z: number): number {
+  const d = insideLake(map, x, z), part = smoothstep(-60, -110, z);
+  if (part === 0 || (d > 0 && z > map.basin!.shore[0]![0])) return d;
+  const p = shoreline(map);
+  let least = Infinity;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const ax = p[i]!, az = p[i + 1]!, bx = p[i + 2]! - ax, bz = p[i + 3]! - az, t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1)));
+    const ex = ax + bx * t - x, ez = az + bz * t - z;
+    least = Math.min(least, ex * ex + ez * ez);
+  }
+  return d + (-Math.sqrt(least) - d) * part;
+}
+
 /** Mountains around the lake, and the gorge behind the dam. */
 function alpine(map: MapConfig, x: number, z: number): number {
   const wall = map.dam!.z + 3, gorge = z > wall, { rise } = map.basin!;
   // The gorge winds away from the dam.
   const px = gorge ? x - (55 + smoothstep(200, 600, z - wall) * 150) * Math.sin((z - wall) / 170) * smoothstep(40, 260, z - wall) : x;
   // Far away the mountains close it off.
-  const d = Math.min(insideLake(map, px, z), 60 - Math.max(0, z - wall - 420) * 0.55), far = Math.max(0, -d);
-  let h = gorge ? (d > 0 ? 0 : far * rise) : -waterDepth(map, x, z);
+  const d = Math.min(intoLake(map, px, z), 60 - Math.max(0, z - wall - 420) * 0.55), far = Math.max(0, -d);
+  let h = d <= 0 ? far * rise : gorge ? 0 : -waterDepth(map, x, z);
   if (gorge && d > 0) {
     const crag = (ridge(x / 17, z / 23) - 0.5) * 9 * smoothstep(0, 8, d) * smoothstep(40, 24, d);
     h = -76 * smoothstep(0, 30, d + crag * 0.4) + crag + (noise(x / 8, z / 8) - 0.5) * 3 * smoothstep(20, 40, d);
@@ -99,7 +132,14 @@ function makeMountains(map: MapConfig, half: number): THREE.BufferGeometry {
   }
   const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(index);
-  g.computeVertexNormals();
+  // Measured on the real slope. The lowered rim would bend the light along the seam into a dark line.
+  const nor: number[] = [], v = new THREE.Vector3();
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = line[i]!, z = line[j]!, ex = Math.max(2, (line[Math.min(n - 1, i + 1)]! - line[Math.max(0, i - 1)]!) / 2), ez = Math.max(2, (line[Math.min(n - 1, j + 1)]! - line[Math.max(0, j - 1)]!) / 2);
+    v.set((groundHeight(map, x - ex, z) - groundHeight(map, x + ex, z)) / (2 * ex), 1, (groundHeight(map, x, z - ez) - groundHeight(map, x, z + ez)) / (2 * ez)).normalize();
+    nor.push(v.x, v.y, v.z);
+  }
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   return g;
 }
 
@@ -195,10 +235,17 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Group {
           ground = mix(ground * mix(1., .46, wet), bare, bed);
           relief = (ripple * .035 * (1. - weed) + weed * fine * .10 + stones * .06) * bed * (1. - puddle);
         } else ground *= mix(1., .46, wet);
+        if (uSnow > .5) {
+          // Spray freezes along the shore into a rim of ice.
+          float rim = tn(vWp.xz / 2.3) * .6 + tn(vWp.xz * 1.3) * .4;
+          ground = mix(ground, mix(vec3(.20, .36, .43), vec3(.60, .68, .74), smoothstep(-.9, .5, gy + rim * .7)) * (.8 + .35 * rim), smoothstep(-1.5, -.7, gy + (rim - .5) * .9) * smoothstep(2.4, 1.1, gy));
+        }
         // Water swallows the light, so the seabed gets darker with depth.
         diffuseColor.rgb = ground * exp(min(gy + .3 - uTide, 0.) * .55);`)
       // Rough, because a smooth shore mirrors the sky at a low angle and looks like fog.
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(.95, .80, wet), .10, puddle);')
+      // Dry ground does not shine either: far ridges got a pale blue edge from the sky.
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularF90 = mix(.12, 1., max(wet, puddle));')
       .replace('#include <fog_fragment>', underwater('vWp'))
       .replace('#include <normal_fragment_maps>', `
         // Bumps taken from the brightness of the ground. They fade out before the
@@ -307,7 +354,7 @@ export async function addRocks(group: THREE.Group, map: MapConfig, snow = false)
   if (map.basin) for (const side of [-1, 1]) for (let z = -158; z < map.dam!.z - 12; z += 5 + random() * 3) {
     // Rocks along the shore of the lake, facing the water.
     let x = 0;
-    while (Math.abs(x) < 200 && (insideLake(map, x, z) > 40 || ground(x, z) < 0.7 || waterDepth(map, x, z) > -0.4 || insideLake(map, x, z) > 0)) x += side * 0.5;
+    while (Math.abs(x) < 200 && (ground(x, z) < 0.7 || waterDepth(map, x, z) > -0.4 || insideLake(map, x, z) > 0)) x += side * 0.5;
     const a = -side * 1.571 + (random() - 0.5) * 0.5, s = 0.8 + random() * 1.1;
     if (random() < 0.5) put('namaqualand_cliff_01', x + side * 1.8, -0.6, z, a, 0.7 + random() * 0.6, -0.1);
     else if (random() < 0.4) put('namaqualand_cliff_02', x + side * 2.6, -0.8, z, a, 0.7 + random() * 0.4, -0.1);

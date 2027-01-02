@@ -18,6 +18,14 @@ All from [Poly Haven](https://polyhaven.com), CC0. The page for each one is `htt
 | `public/textures/aerial_grass_rock_diff.webp` | `aerial_grass_rock` | Resized |
 | `public/textures/coast_sand_rocks_02_diff.webp` | `coast_sand_rocks_02` | Resized |
 
+## Fire and explosions
+
+From Unity's [free VFX image sequences and flipbooks](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks), CC0.
+
+| Files | Sequence | Changes |
+| --- | --- | --- |
+| `public/effects/fire.webp` | `Explosion02HD`, `Explosion00`, `Flame03-hollow` | A selection of pictures put together on one sheet |
+
 ## Music and sound
 
 | File in `public/audio/` | Original | Made by | Licence | Downloaded from |

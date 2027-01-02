@@ -105,6 +105,7 @@ export class GameRenderer {
       if (!dyes.has(look)) { const { color } = lookItem('wake', readLook(look).wake); dyes.set(look, color ? new THREE.Color(color) : null); }
       return dyes.get(look)!;
     };
+    this.effects.paint = (id) => { const v = this.boats.get(id); return v ? new THREE.Color(v.color) : null; };
     this.scene.add(this.weather.group, makeHills(), this.water.group, this.arsenal.group, this.supply.group, this.effects.particles.mesh, this.effects.light);
 
     this.finish = new Finish(this.renderer, this.scene, this.rig.camera, phone);
@@ -235,8 +236,8 @@ export class GameRenderer {
     if (e.type === 'surfaced') { view?.bounce(-1); kick = 0.4; }
     if (e.type === 'boost') view?.bounce(-0.5 * e.level);
     if (e.type === 'fire') { view?.bounce(b && b.rapid > 0 ? 0.12 : 0.35); kick = b && b.rapid > 0 ? 0.08 : 0.22; }
-    if (e.type === 'hit') { view?.bounce(0.7); kick = clamp(e.amount / 35, 0.35, 0.9); }
-    if (e.type === 'ram') { view?.bounce(0.9); kick = clamp(e.impact / 30, 0.2, 0.8); }
+    if (e.type === 'hit') { view?.bounce(0.7); view?.hit(clamp(e.amount / 24, 0.35, 0.75)); kick = clamp(e.amount / 35, 0.35, 0.9); }
+    if (e.type === 'ram') { view?.bounce(0.9); view?.hit(0.4); kick = clamp(e.impact / 30, 0.2, 0.8); }
     if (e.type === 'ram' && e.other === this.me) this.rig.kick(kick);
     if (own) this.rig.kick(kick);
     // Blasts shake everyone close by.

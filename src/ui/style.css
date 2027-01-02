@@ -53,11 +53,14 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 #dive[data-mode='low'] #dive-number { color: var(--alert); }
 #dive[data-mode='shallow'] .gauge { opacity: 0.45; }
 
-#drift { position: absolute; left: 50%; bottom: 46px; width: 280px; margin-left: -140px; text-align: center; font: 600 20px var(--head); opacity: 0; transition: opacity 0.15s; }
+#drift { isolation: isolate; position: absolute; left: 50%; bottom: 46px; width: 280px; margin-left: -140px; text-align: center; font: 600 20px var(--head); opacity: 0; transition: opacity 0.15s; }
+#drift::before { content: ''; position: absolute; inset: -4px -12px -10px; border-radius: 8px; background: rgb(9 14 19 / 0.5); z-index: -1; }
 #drift.on { opacity: 1; }
 #drift .bar { margin-top: 6px; }
 #drift b { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 2px; background: var(--text); }
 #drift[data-level='1'] #drift-bar { background: var(--ice); box-shadow: 0 0 14px var(--ice); }
+#drift[data-level='1'] span { color: var(--ice); }
+#drift[data-level='2'] span { color: var(--amber); }
 #drift[data-level='2'] #drift-bar { background: var(--amber); box-shadow: 0 0 16px var(--amber); }
 
 /* Fighting */
@@ -383,7 +386,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ice); outli
 .touch #clock span { font-size: 15px; }
 .touch #feed { margin: 3px 0 0; font-size: 15px; line-height: 1.35; }
 .touch #feed .row:nth-last-child(n+3) { display: none; }
-.touch #drift { bottom: 18px; width: 180px; margin-left: -90px; font-size: 16px; }
+.touch #drift { bottom: 20px; width: 210px; margin-left: -105px; font-size: 19px; }
 .touch #toast { font-size: 28px; }
 .touch #radio { bottom: 8px; padding: 2px 10px 4px; font-size: 15px; max-width: 36vw; }
 .touch #hud:has(#drift.on) #radio { bottom: 66px; }

@@ -10,7 +10,10 @@ import { strikeAt } from './arsenal';
 import type { WakeTint } from './wakeTint';
 import type { Water } from './water';
 
-const HOT = [9, 3.2, 0.7] as const;
+const HOT = [9, 5, 1.6] as const;
+const LAMP = [1, 0.69, 0.36] as const;
+const PLATE = [0.14, 0.15, 0.17] as const;
+const STEAM = [0.5, 0.52, 0.54] as const;
 const COLD = [0.8, 3.6, 9] as const;
 const FLASH = [1.5, 1.5, 1.5] as const;
 const FIRE = [1, 1, 1] as const;
@@ -25,6 +28,8 @@ interface Ripple { x: number; z: number; vx: number; vz: number; age: number; st
 const RIPPLE_LIFE = 1.5;
 
 interface Ring { x: number; z: number; age: number; life: number; from: number; to: number; strength: number }
+/** A burning piece in the air, with smoke behind it. */
+interface Chunk { x: number; y: number; z: number; vx: number; vy: number; vz: number; left: number; due: number; size: number; hot: boolean }
 interface Trail { x: number; z: number; carry: number; spray: number }
 
 /** Turns boat movement and core events into foam, rings, fire and spray. */
@@ -34,9 +39,12 @@ export class Effects {
   readonly light = new THREE.PointLight('#ff9b4a', 0, 60, 1.6);
   private readonly rings: Ring[] = [];
   private readonly ripples: Ripple[] = [];
+  private readonly chunks: Chunk[] = [];
   private readonly trails = new Map<number, Trail>();
   /** The wake colour of a boat, for those who have one. */
   dye: (id: number) => THREE.Color | null = () => null;
+  /** The paint of a boat, for pieces that fly off it. */
+  paint: (id: number) => THREE.Color | null = () => null;
   /** Later parts of a big explosion. */
   private readonly later: { left: number; act: () => void }[] = [];
 
@@ -46,7 +54,7 @@ export class Effects {
   reset(): void {
     this.particles.clear();
     this.trails.clear();
-    this.ripples.length = this.rings.length = this.later.length = 0;
+    this.ripples.length = this.rings.length = this.later.length = this.chunks.length = 0;
   }
 
   private flash(x: number, y: number, z: number, power: number): void {
@@ -61,9 +69,10 @@ export class Effects {
     for (let i = 0; i < 34 * power; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = out * (0.3 + Math.random() * 0.9);
+      const thrown = i % 3 === 0, k = thrown ? 0.55 : 1;
       this.particles.spawn({
-        look: Look.Spray, x: x + Math.sin(a) * from, y: y + 0.1, z: z + Math.cos(a) * from,
-        vx: Math.sin(a) * r + vx, vy: up * (0.35 + Math.random() * 0.8), vz: Math.cos(a) * r + vz,
+        look: thrown ? Look.Jet : Look.Spray, x: x + Math.sin(a) * from, y: y + 0.1, z: z + Math.cos(a) * from,
+        vx: Math.sin(a) * r * k + vx, vy: up * (0.35 + Math.random() * 0.8) * (thrown ? 1.25 : 1), vz: Math.cos(a) * r * k + vz,
         size: 0.35 + Math.random() * 0.5 * Math.min(1.5, power), grow: 0.9, life: 0.8 + Math.random() * 0.7, alpha: 0.9, floor: y,
       });
     }
@@ -83,26 +92,74 @@ export class Effects {
     }
   }
 
-  private explosion(x: number, y: number, z: number, size: number): void {
-    const { particles } = this;
-    for (let i = 0; i < 9 + 7 * size; i++) {
-      const a = Math.random() * 6.283, r = Math.random() * 3.4 * size;
-      particles.spawn({
-        look: Look.Fire, x: x + rnd(0.5 * size), y: y + 0.3 + Math.random() * size * 0.7, z: z + rnd(0.5 * size),
-        vx: Math.sin(a) * r, vy: 1.5 + Math.random() * 4 * size, vz: Math.cos(a) * r,
-        size: (0.7 + Math.random() * 0.8) * size, grow: 2.6 * size, life: 0.45 + Math.random() * 0.45, color: FIRE, gravity: -1.5, drag: 2.6,
-      });
+  /** Sparks thrown one way, as from a hit on steel. */
+  private spit(x: number, y: number, z: number, way: readonly [number, number, number], count: number, speed: number, floor: number, size = 0.045): void {
+    for (let i = 0; i < count; i++) {
+      const k = speed * (0.25 + Math.random());
+      this.particles.spawn({ look: Look.Spark, x, y, z, vx: way[0] * k + rnd(speed * 0.34), vy: way[1] * k + rnd(speed * 0.27) + speed * 0.3 * Math.random(), vz: way[2] * k + rnd(speed * 0.34), size: size * (0.7 + Math.random() * 0.6), life: 0.3 + Math.random() * 0.55, gravity: 11, drag: 1.1, floor, color: HOT });
     }
-    for (let i = 0; i < 8 * size; i++) {
-      const a = Math.random() * 6.283, r = Math.random() * 2.2 * size;
-      particles.spawn({
-        look: Look.Smoke, x: x + rnd(0.6 * size), y: y + 0.8 * size, z: z + rnd(0.6 * size),
-        vx: Math.sin(a) * r, vy: 1.6 + Math.random() * 2.6 * size, vz: Math.cos(a) * r,
-        size: (0.8 + Math.random() * 0.7) * size, grow: 1.7 * size, life: 1.5 + Math.random() * 1.5, alpha: 0.62, color: DARK, gravity: -0.8, drag: 1.5,
-      });
+  }
+
+  /** Torn pieces of plating. The first few burn and leave smoke behind them. */
+  private fling(x: number, y: number, z: number, count: number, speed: number, size: number, burning: number, floor: number, paint: THREE.Color | null = null, vx = 0, vz = 0): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * 6.283, r = speed * (0.3 + Math.random() * 0.8), s = size * (0.5 + Math.random() * 0.8);
+      const c = { x, y, z, vx: Math.sin(a) * r + vx, vy: speed * (0.55 + Math.random() * 0.75), vz: Math.cos(a) * r + vz };
+      this.particles.spawn({ look: Look.Shard, ...c, size: s, life: 2.4, gravity: 14, drag: 0.12, floor, color: i % 3 === 1 && paint ? [paint.r, paint.g, paint.b] : PLATE });
+      if (i < burning && this.chunks.length < 40) this.chunks.push({ ...c, left: 2.4, due: 0, size: s, hot: Math.random() < 0.7 });
     }
-    this.sparks(x, y + 0.5, z, 20 * size, 11 + 5 * size, 0.055);
-    this.flash(x, y, z, 900 * size);
+  }
+
+  private flyChunks(dt: number): void {
+    for (let i = this.chunks.length - 1; i >= 0; i--) {
+      // Flies exactly as the piece itself does.
+      const c = this.chunks[i]!, keep = Math.exp(-0.12 * dt);
+      c.left -= dt;
+      c.vy -= 14 * dt;
+      c.vx *= keep; c.vy *= keep; c.vz *= keep;
+      c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+      if (c.left < 0 || c.y < this.world.seaHeightAt(c.x, c.z)) {
+        this.chunks.splice(i, 1);
+        if (c.left > 0) {
+          for (let k = 0; k < 5; k++) this.particles.spawn({ look: Look.Jet, x: c.x, y: c.y, z: c.z, vx: rnd(1), vy: 2.5 + Math.random() * 3, vz: rnd(1), size: 0.16 + Math.random() * 0.14, grow: 0.5, life: 0.5 + Math.random() * 0.2, alpha: 0.8, floor: c.y });
+          this.addRing(c.x, c.z, 0.2, 1.8, 0.5, 0.6);
+        }
+        continue;
+      }
+      for (c.due += dt; c.due > 0.03; c.due -= 0.03) {
+        const x = c.x - c.vx * c.due, y = c.y - c.vy * c.due, z = c.z - c.vz * c.due;
+        this.particles.spawn({ look: Look.Smoke, x, y, z, vx: c.vx * 0.08 + rnd(0.3), vy: c.vy * 0.08 + 0.4, vz: c.vz * 0.08 + rnd(0.3), size: c.size * 0.8, grow: 1.1, life: 0.5 + Math.random() * 0.5, alpha: 0.5, color: DARK, gravity: -0.5, drag: 1.5 });
+        if (c.hot && c.left > 1.3) this.particles.spawn({ look: Look.Fire, x, y, z, vx: c.vx * 0.3, vy: c.vy * 0.3, vz: c.vz * 0.3, size: c.size * 0.9, grow: 0.3, life: 0.13 + Math.random() * 0.1, color: FIRE, gravity: 0, drag: 1 });
+      }
+    }
+  }
+
+  private glow(x: number, y: number, z: number, size: number, life: number, vx = 0, vz = 0): void {
+    this.particles.spawn({ look: Look.Glow, x, y, z, vx, vy: 0, vz, size, life, color: LAMP, gravity: 0, drag: 0 });
+  }
+
+  /** A flash, a ball of fire that turns into rolling smoke, sparks, and pieces that fly. */
+  private explosion(x: number, y: number, z: number, size: number, paint: THREE.Color | null = null): void {
+    const { particles } = this, root = Math.sqrt(size), sea = this.world.seaHeightAt(x, z), h = y + size * 1.15, big = size > 0.85;
+    const ball = (px: number, py: number, pz: number, q: number, film: number) => particles.spawn({ look: Look.Blast, x: px, y: py, z: pz, vx: rnd(0.3), vy: 0.9 * root, vz: rnd(0.3), size: 4.1 * q, grow: 0.45 * q, life: 0.75 + 0.7 * root, color: FIRE, gravity: -0.4, drag: 1, film });
+    this.glow(x, h, z, 7 * root, 0.17);
+    ball(x, h, z, size, big ? 0 : 1);
+    // A large one goes off in a few places, one just after the other.
+    for (let i = 0; big && i < (size > 2.4 ? 4 : 2); i++) {
+      const a = Math.random() * 6.283, q = size * (0.45 + Math.random() * 0.28), up = h + (0.2 + rnd(0.5)) * size;
+      this.later.push({ left: 0.05 + i * 0.07, act: () => ball(x + Math.sin(a) * 1.5 * size, up, z + Math.cos(a) * 1.5 * size, q, i % 2 ? 0 : 1) });
+    }
+    for (let i = 0; i < 18 * size; i++) {
+      const a = Math.random() * 6.283, up = 0.1 + Math.random() * 0.9, out = Math.sqrt(1 - up * up), v = (9 + 9 * root) * (0.35 + Math.random()), dx = Math.sin(a) * out, dz = Math.cos(a) * out;
+      particles.spawn({ look: Look.Spark, x: x + dx * size * 0.6, y: h + up * size * 0.6, z: z + dz * size * 0.6, vx: dx * v, vy: up * v, vz: dz * v, size: 0.04 + Math.random() * 0.035 * root, life: 0.45 + Math.random() * 0.8, color: HOT, gravity: 10, drag: 1, floor: sea });
+    }
+    this.fling(x, h, z, Math.round(3 + 6 * size), 6 + 4.5 * root, 0.13 + 0.1 * root, big ? 2 + Math.floor(size * 2) : 0, sea, paint);
+    // Air pushed out flat over the water
+    if (big && y < sea + 6) for (let i = 0; i < 12 * root; i++) {
+      const a = Math.random() * 6.283, r = (11 + Math.random() * 6) * root;
+      particles.spawn({ look: Look.Mist, x: x + Math.sin(a) * size, y: sea + 0.5, z: z + Math.cos(a) * size, vx: Math.sin(a) * r, vy: 0.5 + Math.random(), vz: Math.cos(a) * r, size: 0.9 * root, grow: 3, life: 0.6 + Math.random() * 0.5, alpha: 0.3, color: STEAM, gravity: 0, drag: 2.6 });
+    }
+    this.flash(x, y, z, 1100 * size);
   }
 
   private addRing(x: number, z: number, from: number, to: number, life: number, strength = 1): void {
@@ -156,7 +213,7 @@ export class Effects {
         if (i > 4) this.burst(px, pz, 1.8, 6, 12);
       } });
     }
-    for (let i = 0; i < 40; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(5), y: 11 + rnd(4), z: z + rnd(5), vx: rnd(17), vy: 6 + Math.random() * 14, vz: rnd(17), size: 0.2 + Math.random() * 0.35, life: 2.4, color: DARK, alpha: 1, gravity: 14, drag: 0.15, floor: 0 });
+    this.fling(x, 11, z, 34, 15, 0.5, 9, 0, new THREE.Color(0.42, 0.24, 0.02));
   }
 
   /** The deck falls part by part, with water and dust thrown up. */
@@ -194,7 +251,7 @@ export class Effects {
     if (hurt < 0.2) return;
     for (let n = dt * hurt * 46; n > Math.random(); n--) {
       const [x, z] = at(rnd(7) - 2, rnd(1.4)), y = 3.6 + Math.random();
-      if (Math.random() < 0.45) this.particles.spawn({ look: Look.Fire, x, y, z, vx: rnd(0.6), vy: 2.2 + Math.random() * 2, vz: rnd(0.6), size: 0.8 + Math.random() * 0.8, grow: 0.7, life: 0.5 + Math.random() * 0.4, color: FIRE, gravity: -2, drag: 0.8 });
+      if (Math.random() < 0.4) this.particles.spawn({ look: Look.Flame, x, y: y - 0.5, z, vx: rnd(0.4), vy: 0.6 + Math.random(), vz: rnd(0.4), size: 1.4 + Math.random() * 1.3, grow: 0.8, life: 0.6 + Math.random() * 0.5, alpha: 0.9, color: FIRE, gravity: -1, drag: 0.8 });
       else this.particles.spawn({ look: Look.Smoke, x, y: y + 1, z, vx: 1 + rnd(0.8), vy: 3 + Math.random() * 2, vz: 0.6 + rnd(0.8), size: 1.1, grow: 2, life: 2 + Math.random() * 1.4, alpha: 0.4, color: DARK, gravity: -0.6, drag: 0.6 });
     }
   }
@@ -221,7 +278,7 @@ export class Effects {
       if (far > 260) return;
       for (let n = dt * rate * clamp(1.3 - far / 200, 0.3, 1); n > Math.random(); n--) {
         const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * wide, px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
-        if (Math.random() < 0.6) this.particles.spawn({ look: Look.Fire, x: px, y: y + 0.4, z: pz, vx: rnd(0.8), vy: 2.4 + Math.random() * 2.6, vz: rnd(0.8), size: size * (0.7 + Math.random() * 0.7), grow: 0.7, life: 0.55 + Math.random() * 0.5, color: FIRE, gravity: -2, drag: 0.8 });
+        if (Math.random() < 0.5) this.particles.spawn({ look: Look.Flame, x: px, y: y - 0.2, z: pz, vx: 0.5 + rnd(0.4), vy: 0.7 + Math.random(), vz: 0.3 + rnd(0.4), size: size * (1.5 + Math.random() * 1.5), grow: 0.8, life: 0.6 + Math.random() * 0.6, alpha: 0.9, color: FIRE, gravity: -1, drag: 0.8 });
         else this.particles.spawn({ look: Look.Smoke, x: px, y: y + 2 + Math.random() * 2, z: pz, vx: 1.5 + rnd(1), vy: 4 + Math.random() * 3, vz: 0.8 + rnd(1), size: size * 1.3, grow: 2.4, life: 2.4 + Math.random() * 1.8, alpha: 0.42, color: DARK, gravity: -0.6, drag: 0.5 });
       }
     };
@@ -259,7 +316,8 @@ export class Effects {
       }
       case 'bump':
         this.burst(x, z, 0.7, 5, 6);
-        this.sparks(x, y + 0.8, z, 22, 9);
+        this.spit(x, y + 0.8, z, [0, 0.5, 0], 30, 11, sea());
+        this.glow(x, y + 0.9, z, 2.2, 0.12);
         break;
       case 'diveStart':
         this.burst(x, z, 1.1, 5, 8, vx, vz);
@@ -271,20 +329,31 @@ export class Effects {
         this.addRing(x, z, 2, 10, 0.8);
         this.foam.stamp(x, z, 6, 0.95);
         break;
-      case 'boost':
+      case 'boost': {
+        // The jets light with a bang: a flash, a ball of fire that stays behind, and a cone of sparks.
+        const s = Math.sin(b?.heading ?? 0), c = Math.cos(b?.heading ?? 0), k = e.level === 2 ? 1 : 0.72, tx = x - s * 4.6, tz = z - c * 4.6;
         this.addRing(x, z, 1, e.level * 3 + 2, 0.45, 0.8);
+        this.glow(tx, y + 0.5, tz, 3.6 * k, 0.2, vx * 2, vz * 2);
+        for (const side of [-0.7, 0.7]) this.particles.spawn({ look: Look.Blast, x: tx + c * side - s * 0.8, y: y + 0.5, z: tz - s * side - c * 0.8, vx: vx * 1.3, vy: 1, vz: vz * 1.3, size: 1.7 * k, grow: 1.2, life: 0.55, alpha: 0.9, color: FIRE, gravity: 0, drag: 1, film: 1 });
+        this.spit(tx, y + 0.5, tz, [-s, 0, -c], 26 * k, 13, sea(), 0.04);
+        for (let i = 0; i < 8; i++) { const v = 3 + Math.random() * 5; this.particles.spawn({ look: Look.Mist, x: tx, y: y + 0.7, z: tz, vx: vx - s * v + rnd(4), vy: 1 + Math.random() * 2, vz: vz - c * v + rnd(4), size: 0.8, grow: 3, life: 0.6 + Math.random() * 0.4, alpha: 0.3, color: STEAM, gravity: 1, drag: 2 }); }
+        this.flash(tx, y + 0.5, tz, 420 * k);
         break;
+      }
       case 'fire': {
         const s = Math.sin(e.heading), c = Math.cos(e.heading);
         for (let i = 0; i < 5; i++) {
           this.particles.spawn({ look: Look.Fire, x: x + s * i * 0.25, y: e.y, z: z + c * i * 0.25, vx: vx * 2 + s * (4 + i * 4) + rnd(1), vy: rnd(0.8), vz: vz * 2 + c * (4 + i * 4) + rnd(1), size: 0.55 - i * 0.05, grow: 1.6, life: 0.12 + Math.random() * 0.1, color: FLASH, gravity: 0, drag: 4 });
           this.particles.spawn({ look: Look.Smoke, x, y: e.y, z, vx: vx + s * (2 + i * 2.2) + rnd(1), vy: 0.7 + rnd(0.5), vz: vz + c * (2 + i * 2.2) + rnd(1), size: 0.35, grow: 1.5, life: 0.7 + Math.random() * 0.5, alpha: 0.32, color: GREY, gravity: -0.4, drag: 2.4 });
         }
-        this.flash(x, e.y, z, 160);
+        this.glow(x + s * 0.6, e.y, z + c * 0.6, 1.7, 0.09, vx * 2, vz * 2);
+        this.spit(x + s * 0.5, e.y, z + c * 0.5, [s, 0, c], 7, 20, sea(), 0.03);
+        this.flash(x, e.y, z, 200);
         break;
       }
       case 'shotSplash':
         this.burst(x, z, 0.55, 1.6, 10, 0, 0, 0.2);
+        for (let i = 0; i < 9; i++) this.particles.spawn({ look: Look.Jet, x: x + rnd(0.25), y: sea(), z: z + rnd(0.25), vx: rnd(0.7), vy: 7 + Math.random() * 7, vz: rnd(0.7), size: 0.45 + Math.random() * 0.35, grow: 0.7, life: 0.9 + Math.random() * 0.3, alpha: 0.9, floor: sea() });
         this.addRing(x, z, 0.3, 3, 0.6, 0.8);
         this.foam.stamp(x, z, 1.6, 0.6);
         break;
@@ -295,21 +364,26 @@ export class Effects {
           for (let i = 0; i < 26; i++) this.particles.spawn({ look: i % 4 ? Look.Spray : Look.Mist, x, y: e.y, z, vx: rnd(8), vy: 1 + Math.random() * 7, vz: rnd(8), size: i % 4 ? 0.2 + Math.random() * 0.4 : 1.4, grow: i % 4 ? 0 : 2, life: 1 + Math.random() * 0.5, alpha: i % 4 ? 1 : 0.45, color: ICE, gravity: i % 4 ? 11 : 2, floor: 0 });
         }
         break;
-      case 'hit':
-        if (e.cause === 'cannon') this.explosion(x, e.y + 0.9, z, 0.6);
-        else if (e.cause === 'ram' || e.cause === 'surfacing') this.sparks(x, e.y + 0.8, z, 26, 11);
+      case 'hit': {
+        // Steel answers a shell on the side it came from.
+        const by = this.world.boats.find((o) => o.id === e.by && o.id !== e.boat), dx = (by?.x ?? x) - x, dz = (by?.z ?? z) - z, d = Math.hypot(dx, dz) || 1, bx = dx / d, bz = dz / d, px = x + bx * 1.1, pz = z + bz * 1.1, paint = this.paint(e.boat);
+        if (e.cause === 'cannon') { this.explosion(px, e.y + 0.35, pz, 0.62, paint); this.spit(px, e.y + 1, pz, [bx * 0.86, 0.5, bz * 0.86], 26, 17, sea()); }
+        else if (e.cause === 'ram' || e.cause === 'surfacing') { this.spit(px, e.y + 1, pz, [bx * 0.4, 0.92, bz * 0.4], 34, 14, sea()); this.fling(px, e.y + 1, pz, 7, 7, 0.2, 1, sea(), paint); }
         break;
+      }
       case 'protected':
         for (let i = 0; i < 14; i++) this.particles.spawn({ look: Look.Spark, x, y: e.y + 1, z, vx: rnd(8), vy: rnd(8), vz: rnd(8), size: 0.05, life: 0.3, color: COLD, gravity: 0 });
         break;
       case 'ram':
         this.burst(x, z, 0.4 + Math.min(1, e.impact / 25), 5, 6);
-        this.sparks(x, sea() + 0.9, z, clamp(e.impact * 1.6, 6, 45), 6 + e.impact * 0.3);
+        this.spit(x, sea() + 0.9, z, [0, 0.6, 0], clamp(e.impact * 2, 8, 60), 8 + e.impact * 0.35, sea());
+        this.glow(x, sea() + 1, z, 1.5 + e.impact * 0.07, 0.13, vx, vz);
+        for (let i = 0; i < e.impact * 0.3; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(1), y: sea() + 1, z: z + rnd(1), vx: vx + rnd(2), vy: 1 + Math.random(), vz: vz + rnd(2), size: 0.5, grow: 1.6, life: 0.8 + Math.random() * 0.6, alpha: 0.3, color: GREY, gravity: -0.4, drag: 1.5 });
         break;
       case 'explode': {
         const size = e.kind === 'torpedo' ? 1.35 : e.kind === 'mortar' ? (e.small ? 1.1 : 1.8) : 1.15;
         const h = sea();
-        this.burst(x, z, 2.2, 5, 17, 0, 0, 0.8);
+        this.burst(x, z, 1.6, 6, 15, 0, 0, 1.6);
         this.explosion(x, h, z, size);
         this.addRing(x, z, 1, 11, 0.7);
         this.addRing(x, z, 0.5, 6, 0.9, 0.9);
@@ -405,11 +479,12 @@ export class Effects {
           for (let i = 0; i < 40; i++) this.particles.spawn({ look: Look.Smoke, x: x + rnd(3), y: y + Math.random() * 2, z: z + rnd(1), vx: rnd(2.5), vy: 3 + Math.random() * 3, vz: 7 + Math.random() * 7, size: 0.5 + Math.random() * 0.7, grow: 1.6, life: 2.6, color: GREY, alpha: 0.45, gravity: 14, drag: 0.05 });
           break;
         }
-        this.explosion(x, y + 0.4, z, 1.9);
+        this.explosion(x, y + 0.4, z, 1.9, this.paint(e.boat));
         this.burst(x, z, 1.6, 7, 11);
         this.addRing(x, z, 1.5, 13, 0.9);
         this.foam.stamp(x, z, 7, 0.9);
-        for (let i = 0; i < 26; i++) this.particles.spawn({ look: Look.Smoke, x, y: y + 1, z, vx: rnd(9), vy: 5 + Math.random() * 9, vz: rnd(9), size: 0.1 + Math.random() * 0.12, life: 1.6, color: DARK, alpha: 1, gravity: 15, drag: 0.2, floor: sea() });
+        this.fling(x, y + 1, z, 9, 11, 0.3, 4, sea(), this.paint(e.boat), vx, vz);
+        for (const [left, k] of [[0.35, 0.9], [0.8, 0.7]] as const) this.later.push({ left, act: () => this.explosion(x + rnd(1.5), this.world.seaHeightAt(x, z) + 0.3, z + rnd(1.5), k) });
         break;
       case 'respawn':
         this.trails.delete(e.boat);
@@ -523,10 +598,11 @@ export class Effects {
     }
     if (own) this.seaSpray(f.time, own, dt);
     for (let i = this.later.length - 1; i >= 0; i--) if ((this.later[i]!.left -= dt) <= 0) this.later.splice(i, 1)[0]!.act();
+    this.flyChunks(dt);
     this.blaze(dt, camera.position);
     this.supply(f, dt);
     this.trailsOf(f, dt);
-    this.light.intensity *= Math.exp(-11 * dt);
+    this.light.intensity *= Math.exp(-7 * dt);
     this.particles.update(dt, camera);
   }
 
@@ -560,8 +636,8 @@ export class Effects {
     if (Math.random() < amount * 0.32) {
       this.particles.spawn({ look: Look.Smoke, x, y, z, vx: b.sunk ? rnd(0.5) : b.vx * 0.3, vy: 2 + Math.random() * 1.6, vz: b.sunk ? rnd(0.5) : b.vz * 0.3, size: 0.4 + Math.random() * 0.4, grow: 1.3, life: 1.4 + Math.random(), alpha: 0.3 + 0.3 * amount, color: DARK, gravity: -0.6, drag: 1 });
     }
-    if (Math.random() < (amount - 0.5) * 0.7) {
-      this.particles.spawn({ look: Look.Fire, x: x + cos * rnd(0.4), y: y - 0.2, z: z - sin * rnd(0.4), vx: b.sunk ? 0 : b.vx * 0.75, vy: 1.6 + Math.random(), vz: b.sunk ? 0 : b.vz * 0.75, size: 0.4 + Math.random() * 0.3, grow: 0.5, life: 0.3 + Math.random() * 0.25, color: FIRE, gravity: -2, drag: 1 });
+    if (Math.random() < (amount - 0.5) * 0.5) {
+      this.particles.spawn({ look: Look.Flame, x: x + cos * rnd(0.4), y: y - 0.5, z: z - sin * rnd(0.4), vx: b.sunk ? 0 : b.vx * 0.9, vy: 0.5 + Math.random() * 0.5, vz: b.sunk ? 0 : b.vz * 0.9, size: 0.75 + Math.random() * 0.55, grow: 0.5, life: 0.35 + Math.random() * 0.3, alpha: 0.9, color: FIRE, gravity: -1, drag: 0.6 });
     }
   }
 
@@ -595,12 +671,13 @@ export class Effects {
     if (hurt > 0.55 && Math.random() < (hurt - 0.5) * 0.035) for (let i = 0; i < 7; i++) emit(Look.Spark, -1 + rnd(1.5), rnd(0.7), 1.3, rnd(4), 2 + Math.random() * 3, 0.8, 0.04, 0.4, { color: HOT });
 
     const flame = b.boostTime > 0;
-    const color = (flame ? b.boostPower > handling.boostSmall : b.driftCharge >= handling.driftLargeCharge) ? HOT : COLD;
+    const color = b.driftCharge >= handling.driftLargeCharge ? HOT : COLD;
     if (flame) {
-      for (const s of [-0.62, 0.62]) {
-        for (let i = 0; i < 2; i++) emit(Look.Spark, -4 - Math.random() * 0.8, s + rnd(0.08), 0.35, rnd(0.6), rnd(0.4), 0.62, 0.24 + Math.random() * 0.12, 0.16 + Math.random() * 0.1, { color, gravity: 0, grow: 0.6, alpha: 0.7 });
-      }
-      if (Math.random() < 0.5) emit(Look.Spark, -4.2, rnd(0.8), 0.4, rnd(4), 1 + Math.random() * 4, 0.3, 0.035, 0.6, { color: HOT });
+      // Tongues of fire that come off the jets and stay behind, so the flame bends when the boat turns.
+      const full = b.boostPower > handling.boostSmall;
+      for (const s of [-1, 1]) if (Math.random() < (full ? 0.75 : 0.5)) emit(Look.Flame, -5.2 - Math.random() * (full ? 3 : 1.8), s * (0.6 + Math.random() * 0.15), 0.4 + Math.random() * 0.25, rnd(0.4), 0.5 + Math.random(), 0.42, (full ? 0.85 : 0.6) + Math.random() * 0.4, 0.16 + Math.random() * 0.16, { color: FIRE, alpha: 0.8, grow: 1.6, gravity: -4, drag: 0.8, aim: -1 });
+      if (Math.random() < (full ? 0.45 : 0.2)) emit(Look.Smoke, -8.5 - Math.random() * 2, rnd(0.8), 0.9, rnd(0.6), 1.2 + Math.random(), 0.3, 0.5, 0.6 + Math.random() * 0.5, { color: GREY, alpha: 0.22, grow: 2.2, gravity: -1, drag: 1.2 });
+      if (Math.random() < 0.5) emit(Look.Spark, -5.5, rnd(0.7), 0.5, rnd(3), 1 + Math.random() * 4, 0.35, 0.035, 0.5 + Math.random() * 0.4, { color: HOT, drag: 1.2 });
     }
     if (b.airborne) {
       if (Math.random() < 0.7) emit(Look.Spray, rnd(3), rnd(1), -0.4, rnd(1), -1, 0.6, 0.18, 0.5);

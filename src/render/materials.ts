@@ -60,20 +60,34 @@ const GRIME = `${NOISE_GLSL}vec3 weather(vec3 c, vec3 p, float k){
 const FACE = `vec3 face = normalize(cross(dFdx(vOut), dFdy(vOut))); face *= sign(dot(face, cameraPosition - vOut));`;
 const COVER = {
   plain: '',
+  leaf: '',
   snow: `${FACE}
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.72, .78, .85), smoothstep(.40, .72, face.y + (gn(vOut.xz * .9) - .5) * .5) * smoothstep(.6, 1.6, vOut.y));`,
-  ice: `${FACE}
-    // Old snow in layers that lean and bend, and a few deep blue cracks.
-    float side = vOut.x + vOut.z * 1.37, other = vOut.x * 1.21 - vOut.z;
+  ice: `vec3 face = inverseTransformDirection(normalize(vNormal), viewMatrix);
+    // Old snow pressed into layers, channels where melted water ran down, and pits. \`high\` is how far the skin stands out.
+    float side = vOut.x + vOut.z * 1.37, other = vOut.x * 1.21 - vOut.z, away = length(vOut - cameraPosition);
     float warp = gn(vec2(other * .09, vOut.y * .17)), wide = gn(vec2(side * .07 + 5., vOut.y * .11 + warp));
-    float layers = gn(vec2(side * .045 + warp, vOut.y * .62 + side * .11 + warp * 3.1));
-    float crack = smoothstep(.045, .0, abs(gn(vec2(side * .10 + warp * 1.7, vOut.y * .13 - other * .05)) - .52)) * smoothstep(.35, .6, wide);
-    float grain = gn(vec2(side * 1.9 + warp * 4., vOut.y * 2.3)) * .6 + gn(vec2(other * 4.3, vOut.y * 3.9)) * .4;
-    vec3 old = mix(vec3(.15, .32, .41), vec3(.47, .60, .67), smoothstep(.18, .80, layers * .45 + wide * .55)) * (.84 + .32 * grain);
-    old = mix(old, vec3(.05, .23, .36), crack * .7);
-    float fresh = gn(vOut.xz * .28) * .6 + gn(vOut.xz * 1.3) * .4;
-    diffuseColor.rgb = mix(old, vec3(.70, .75, .80) * (.74 + .34 * fresh + .08 * gn(vOut.xz * 6.)), smoothstep(.42, .80, face.y + (fresh - .5) * .35));`,
+    float layers = gn(vec2(side * .05 + warp, vOut.y * .85 + side * .09 + warp * 3.1));
+    float runs = gn(vec2(side * .85 + warp * 2., vOut.y * .16)) * .5 + gn(vec2(other * .9 - warp * 2., vOut.y * .15 + 7.)) * .5;
+    float steep = 1. - smoothstep(.45, .8, face.y), pits = .5;
+    float fresh = gn(vOut.xz * .28 + 3.) * .6 + gn(vOut.xz * 1.3) * .4;
+    if (away < 90.) pits = face.y > .6 ? gn(vOut.xz * 2.7) * .6 + gn(vOut.zx * 5.9) * .4 : gn(vec2(side * 2.3 + warp * 4., vOut.y * 2.9)) * .5 + gn(vec2(other * 2.7, vOut.y * 3.3 + side)) * .5;
+    high = (mix(fresh * .8, layers * .5 + runs * 1.15, steep) + pits * .11) * (1. - smoothstep(60., 130., away));
+    float deep = smoothstep(.62, .30, runs * .6 + layers * .4) * steep;
+    vec3 old = mix(vec3(.42, .53, .60), vec3(.62, .69, .73), smoothstep(.25, .75, wide * .6 + layers * .4)) * (.86 + .28 * pits);
+    old = mix(old, vec3(.11, .32, .44), deep * .8);
+    // Clear blue ice where the sea has washed it.
+    old = mix(old, vec3(.09, .36, .44), (1. - smoothstep(.2, 2.6, vOut.y + (pits - .5) * 1.6)) * .8);
+    diffuseColor.rgb = mix(old, vec3(.72, .77, .82) * (.80 + .26 * fresh + .08 * pits), smoothstep(.38, .72, face.y + (fresh - .5) * .5 + (layers - .5) * .25));`,
 };
+
+/** Turns the height \`high\` of the skin into light and shade. After Morten Mikkelsen. */
+const RELIEF = `#include <normal_fragment_maps>
+  {
+    vec3 px = -dFdx(vViewPosition), py = -dFdy(vViewPosition), a = cross(py, normal), b = cross(normal, px);
+    float size = dot(px, a);
+    normal = normalize(abs(size) * normal - sign(size) * (dFdx(high) * a + dFdy(high) * b));
+  }`;
 
 /** Level of the water, shared by everything that looks wet or drowned. */
 export const tide = { value: 0 };
@@ -98,7 +112,7 @@ export const focus = { value: new THREE.Vector3() };
  * where it would block the view of the player's boat. Grime adds rust runs and faded paint.
  * With a height of 0 it never looks wet, for things that float up and down.
  */
-export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4, grime = 0, look: 'plain' | 'snow' | 'ice' = 'plain'): T {
+export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4, grime = 0, look: 'plain' | 'snow' | 'ice' | 'leaf' = 'plain'): T {
   m.onBeforeCompile = (s) => {
     s.uniforms.uFocus = focus;
     s.uniforms.uTide = tide;
@@ -123,13 +137,18 @@ export function outdoor<T extends THREE.MeshStandardMaterial>(m: T, height = 1.4
           if (clear < .999 && clear <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715))))) discard;
         }
         #include <map_fragment>
+        ${look === 'ice' ? 'float high = 0.;' : ''}
         ${grime > 0 ? `diffuseColor.rgb = weather(diffuseColor.rgb, vOut, ${grime.toFixed(2)});` : ''}
         ${COVER[look]}`)
+      .replace('#include <normal_fragment_maps>', look === 'ice' ? RELIEF : '#include <normal_fragment_maps>')
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         float wet = ${height ? `1. - smoothstep(${(height * 0.35).toFixed(2)}, ${height.toFixed(2)}, vOut.y)` : '0.'};
         diffuseColor.rgb *= mix(1., .42, wet);
         roughnessFactor = mix(roughnessFactor, .42, wet * .8);`)
       .replace('#include <fog_fragment>', underwater('vOut'));
+    // Leaves do not shine. Towards the sun they would turn into pale cut-outs.
+    if (look === 'leaf') s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        material.specularColor = material.specularColorBlended = vec3(0.); material.specularF90 = 0.;`);
   };
   m.customProgramCacheKey = () => `outdoor${height}-${grime}-${look}`;
   return m;

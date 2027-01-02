@@ -45,6 +45,7 @@ export class Hud {
   private readonly diveLabel = get('dive-label');
   private readonly drift = get('drift');
   private readonly driftBar = get('drift-bar');
+  private readonly driftLabel = get('drift-label');
   private readonly toast = get('toast');
   private readonly aim = get('aim');
   private readonly hitMark = get('hit-mark');
@@ -179,7 +180,7 @@ export class Hud {
     if (e.type === 'foamWarning' && e.reason === 'released' && this.world.time - this.divedAt < 0.65 && this.tapHint()) this.say('Hold the dive button to stay under', 2.2);
     if (e.type === 'foamWarning' && e.reason === 'shockwave') this.say('Forced up by a shockwave');
     if (e.type === 'hit') {
-      const from = frame.boats.find((b) => b.id === e.by);
+      const from = e.by === this.me ? undefined : frame.boats.find((b) => b.id === e.by);
       if (from) this.hurts.push({ el: make('hurt', this.arrowBox), x: from.x, z: from.z, left: 1.2 });
     }
     if (e.type === 'sink') {
@@ -190,7 +191,6 @@ export class Hud {
     if (e.type === 'pickup') this.say(ITEM_NAMES[e.item]);
     if (e.type === 'diveDenied') this.say(e.reason === 'shallow' ? 'Too shallow to dive' : 'Dive recharging');
     if (e.type === 'foamWarning' && e.reason === 'shallow') this.say('Shallow water. Surfacing');
-    if (e.type === 'boost') this.say(e.level === 2 ? 'Full boost' : 'Boost');
   }
 
   private name(id: number): HTMLElement {
@@ -568,8 +568,14 @@ export class Hud {
     this.diveNumber.textContent = number;
     this.diveLabel.textContent = label;
 
-    this.drift.classList.toggle('on', b.drifting && !b.sunk);
-    this.drift.dataset.level = b.driftCharge >= handling.driftLargeCharge ? '2' : b.driftCharge >= handling.driftSmallCharge ? '1' : '0';
-    this.driftBar.style.transform = `scaleX(${clamp(b.driftCharge / handling.driftLargeCharge, 0, 1)})`;
+    // How far a drift has charged. In a boost it shows what is left.
+    const boost = b.boostTime > 0 && !b.drifting && !b.sunk, shown = boost || (b.drifting && !b.sunk);
+    this.drift.classList.toggle('on', shown);
+    if (!shown) return;
+    const level = boost ? (b.boostPower > handling.boostSmall ? 2 : 1) : b.driftCharge >= handling.driftLargeCharge ? 2 : b.driftCharge >= handling.driftSmallCharge ? 1 : 0;
+    this.drift.dataset.level = String(level);
+    const word = boost ? ['', 'Boost', 'Full boost'][level]! : ['Drift', 'Boost ready', 'Full boost ready'][level]!;
+    if (this.driftLabel.textContent !== word) this.driftLabel.textContent = word;
+    this.driftBar.style.transform = `scaleX(${clamp(boost ? b.boostTime / handling.boostTime : b.driftCharge / handling.driftLargeCharge, 0, 1)})`;
   }
 }
