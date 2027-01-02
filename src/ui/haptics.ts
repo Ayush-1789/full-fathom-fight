@@ -35,6 +35,7 @@ export class Haptics {
     if (e.type === 'crash' && gap < 14) this.buzz(3, [90]);
     if (e.type === 'break' && e.kind === 'floe' && e.boat === this.me && gap < 12) this.buzz(2, [45]);
     if (e.type === 'ram' && e.other === this.me && e.impact > 8) this.buzz(4, [130, 40, 90]);
+    if (e.type === 'hit' && e.by === this.me && e.boat !== this.me && e.cause !== 'ram') this.buzz(1, [18]);
     if (e.boat !== this.me) return;
     switch (e.type) {
       case 'hit':

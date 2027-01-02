@@ -237,7 +237,14 @@ export class GameRenderer {
     if (e.type === 'surfaced') { view?.bounce(-1); kick = 0.4; }
     if (e.type === 'boost') view?.bounce(-0.5 * e.level);
     if (e.type === 'fire') { view?.bounce(b && b.rapid > 0 ? 0.12 : 0.35); kick = b && b.rapid > 0 ? 0.08 : 0.22; }
-    if (e.type === 'hit') { view?.bounce(0.7); view?.hit(clamp(e.amount / 24, 0.35, 0.75)); kick = clamp(e.amount / 35, 0.35, 0.9); }
+    if (e.type === 'hit') { view?.bounce(0.7); view?.hit(clamp(e.amount / 11, 0.5, 1.3)); kick = clamp(e.amount / 35, 0.35, 0.9);
+      if (e.by === this.me && !own) this.rig.kick(clamp(e.amount / 90, 0.07, 0.3));
+      const from = frame.boats.find((o) => o.id === e.by);
+      if (from && b && from !== b) {
+        const dx = from.x - b.x, dz = from.z - b.z, d = Math.max(1, Math.hypot(dx, dz)), s = Math.sin(b.heading), c = Math.cos(b.heading), push = clamp(e.amount / 12, 0.5, 1.7);
+        view?.shove(((dx * s + dz * c) / d) * push * 1.1, ((dx * c - dz * s) / d) * push * 1.9);
+      }
+    }
     if (e.type === 'ram') { view?.bounce(0.9); view?.hit(0.4); kick = clamp(e.impact / 30, 0.2, 0.8); }
     if (e.type === 'ram' && e.other === this.me) this.rig.kick(kick);
     if (own) this.rig.kick(kick);

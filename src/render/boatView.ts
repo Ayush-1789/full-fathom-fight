@@ -35,6 +35,11 @@ export class BoatView {
   private readonly flag: Flag | null;
   private readonly flames = new JetFlames();
   private struck = 0;
+  /** Rocking after a blow, on top of the waves. */
+  private tip = 0;
+  private tilt = 0;
+  private tipSpeed = 0;
+  private tiltSpeed = 0;
 
   /** The player's own boat has an outline that shows while diving. Others show theirs only in a searchlight. */
   constructor(private readonly world: World, readonly color: string, own: boolean, readonly type: BoatType, readonly look = '') {
@@ -113,6 +118,12 @@ export class BoatView {
     this.struck = Math.max(this.struck, how);
   }
 
+  /** Rocks away from a blow. `ahead` and `side` say where on the boat it came from. */
+  shove(ahead: number, side: number): void {
+    this.tipSpeed += ahead;
+    this.tiltSpeed += side;
+  }
+
   /** Blackens the paint. 0 is fresh, 1 is nearly sunk. */
   private scorch(amount: number): void {
     if (Math.abs(amount - this.burnt) < 0.01) return;
@@ -161,12 +172,17 @@ export class BoatView {
     this.roll += (roll - this.roll) * damp(9, dt);
     this.squashSpeed += (-this.squash * 300 - this.squashSpeed * 20) * dt;
     this.squash = clamp(this.squash + this.squashSpeed * dt, -0.06, 0.06);
+    const step = Math.min(dt, 0.033);
+    this.tipSpeed += (-this.tip * 70 - this.tipSpeed * 6.5) * step;
+    this.tip += this.tipSpeed * step;
+    this.tiltSpeed += (-this.tilt * 55 - this.tiltSpeed * 5) * step;
+    this.tilt += this.tiltSpeed * step;
 
     // A fast boat rides up on its stern, so the jets stay out of the water when the bow comes up.
     const low = b.airborne || isUnder(b) || b.divePhase !== 'surface' ? 0 : clamp(at(-5, 0) - 0.25 - (b.y - 5 * Math.sin(this.pitch)), 0, 0.8);
     this.rise += (low - this.rise) * damp(9, dt);
     this.group.position.set(b.x, b.y + 0.02 + this.rise - b.submerge * 1.5, b.z);
-    this.group.rotation.set(-this.pitch, b.heading, this.roll);
+    this.group.rotation.set(-this.pitch - this.tip, b.heading, this.roll + this.tilt);
     this.group.scale.set(1 - this.squash * 0.5, 1 + this.squash, 1 - this.squash * 0.5);
 
     // The jets glow blue then orange as a drift charges, and burn during a boost.

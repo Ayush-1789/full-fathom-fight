@@ -27,7 +27,9 @@ const STREAKS = ['', '', 'Two in a row', 'Three in a row', 'Rampage', 'Unstoppab
 const streakName = (n: number) => STREAKS[n] ?? `Terror of the bay, ${n} in a row`;
 
 interface Area { left: number; right: number; top: number; bottom: number }
-interface Label { box: HTMLElement; text: Text; bar: HTMLElement; streak: HTMLElement; lift: number }
+/** What the player's hits on one boat took, shown over it. Quick hits add up. */
+interface Dealt { el: HTMLElement; boat: number; sum: number; age: number; x: number; y: number; z: number; sank: boolean }
+interface Label { box: HTMLElement; text: Text; bar: HTMLElement; lag: HTMLElement; mini: HTMLElement; keep: number; hot: number; streak: HTMLElement; lift: number }
 
 /** Everything on top of the picture. Plain HTML, and it only reads from the core. */
 export class Hud {
@@ -68,6 +70,8 @@ export class Hud {
   private readonly labels = new Map<number, Label>();
   private readonly threats: HTMLElement[] = [];
   private readonly hurts: { el: HTMLElement; x: number; z: number; left: number }[] = [];
+  private readonly dealt: Dealt[] = [];
+  private hitBoat = -1;
   private toastTimer = 0;
   /** Parts of the screen with big text, which names over places stay out of. */
   private taken: Area[] = [];
@@ -92,6 +96,10 @@ export class Hud {
     this.feed.replaceChildren();
     for (const h of this.hurts) h.el.remove();
     this.hurts.length = 0;
+    for (const d of this.dealt) d.el.remove();
+    this.dealt.length = 0;
+    this.hitBoat = -1;
+    this.hitMark.classList.remove('show');
     for (const l of this.labels.values()) l.box.remove();
     this.labels.clear();
     this.shownTally = '';
@@ -148,8 +156,12 @@ export class Hud {
 
   onEvent(e: GameEvent, frame: Frame): void {
     if (e.type === 'sink') this.addSink(e.boat, e.by, e.cause);
-    if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.replay(this.hitMark);
-    if (e.type === 'sink' && e.by === this.me) this.say(`Sank ${nameOf(e.boat)}`);
+    if (e.type === 'hit' && e.by === this.me && e.boat !== this.me) this.landed(e.boat, e.amount, e);
+    if (e.type === 'sink' && e.by === this.me) {
+      this.say(`Sank ${nameOf(e.boat)}`);
+      for (const d of this.dealt) if (d.boat === e.boat) { d.sank = true; d.el.classList.add('sank'); }
+      if (this.hitBoat === e.boat) { this.hitMark.classList.add('sank'); this.replay(this.hitMark); }
+    }
     if (e.type === 'seaWarning') this.say(e.kind === 'gates' ? 'Sirens! The dam is about to open. Get away from the wall' : e.kind === 'whirlpool' ? 'Whirlpool forming. Stay away from it' : 'Giant wave coming. Point your bow at it', 3.2);
     if (e.type === 'seaStart' && e.kind === 'gates') this.say('The gates are open', 2);
     if (e.type === 'seaEnd' && e.kind === 'gates') this.say('The gates are closed. The lake has dropped, watch for walls', 3);
@@ -191,6 +203,40 @@ export class Hud {
     if (e.type === 'pickup') this.say(ITEM_NAMES[e.item]);
     if (e.type === 'diveDenied') this.say(e.reason === 'shallow' ? 'Too shallow to dive' : 'Dive recharging');
     if (e.type === 'foamWarning' && e.reason === 'shallow') this.say('Shallow water. Surfacing');
+  }
+
+  /** A hit by the player: a mark, the damage, and a flash of the enemy's bar. */
+  private landed(boat: number, amount: number, at: { x: number; y: number; z: number }): void {
+    if (amount < 0.5) return;
+    const l = this.labels.get(boat);
+    if (l) { l.hot = 1; this.replay(l.mini); }
+    this.hitBoat = boat;
+    this.hitMark.classList.remove('sank');
+    this.hitMark.style.setProperty('--hard', clamp(amount / 40, 0, 1).toFixed(2));
+    this.replay(this.hitMark);
+    let d = this.dealt.find((o) => o.boat === boat && o.age < 0.9 && !o.sank);
+    if (!d) this.dealt.push((d = { el: make('dealt', this.arrowBox), boat, sum: 0, age: 0, x: 0, y: 0, z: 0, sank: false }));
+    Object.assign(d, { sum: d.sum + amount, age: 0, x: at.x, y: at.y, z: at.z });
+    d.el.textContent = String(Math.round(d.sum));
+    d.el.classList.toggle('heavy', d.sum >= 30);
+  }
+
+  /** Keeps marks on the boat that was hit. They stay where it was once it dives, so they give nobody away. */
+  private placeHits(frame: Frame, dt: number): void {
+    for (let i = this.dealt.length - 1; i >= 0; i--) {
+      const d = this.dealt[i]!, o = frame.boats.find((b) => b.id === d.boat);
+      d.age += dt;
+      if (d.age > 1.15) { d.el.remove(); this.dealt.splice(i, 1); continue; }
+      if (o && !o.sunk && !isUnder(o) && !d.sank) { d.x = o.x; d.y = o.y; d.z = o.z; }
+      const p = this.renderer.project(d.x, d.y + 1, d.z);
+      d.el.hidden = !p;
+      if (d.boat === this.hitBoat) this.hitMark.hidden = !p;
+      if (!p) continue;
+      if (d.boat === this.hitBoat) this.hitMark.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+      const up = 1 - Math.exp(-5 * d.age);
+      d.el.style.opacity = String(clamp((1.15 - d.age) * 4, 0, 1));
+      d.el.style.transform = `translate(${(p.x + 38 + 10 * up).toFixed(1)}px, ${(p.y - 10 - 26 * up).toFixed(1)}px) translate(-50%, -50%) scale(${(1 + 0.55 * Math.exp(-13 * d.age)).toFixed(3)})`;
+    }
   }
 
   private name(id: number): HTMLElement {
@@ -350,6 +396,7 @@ export class Hud {
     this.zones(b);
     this.targets(b, frame);
     this.placePins(dt);
+    this.placeHits(frame, dt);
 
     const own = this.world.boats.find((o) => o.id === this.me)!, ready = !b.sunk && canBeHit(b);
     const target = ready ? aimTarget(this.world, own) : null, tall = ready && !target ? aimTall(this.world, own) : null;
@@ -359,7 +406,7 @@ export class Hud {
     // One dot for every hit it still takes.
     if (tall) this.aim.dataset.left = '•'.repeat(Math.ceil(tall.piece.health / config.combat.cannon.damage));
     this.aim.classList.toggle('on', !!at);
-    if (at) this.aim.style.transform = this.hitMark.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    if (at) this.aim.style.transform = `translate(${at.x}px, ${at.y}px)`;
 
     // Arrows sit on a circle around the player's boat.
     const centre = this.renderer.project(b.x, b.y + 1, b.z) ?? { x: this.renderer.size.width / 2, y: this.renderer.size.height / 2 };
@@ -429,7 +476,8 @@ export class Hud {
         const name = make('name', box);
         const text = document.createTextNode('');
         name.append(text);
-        l = { box, text, bar: make('fill', make('mini', box)), streak: make('streak', name), lift: 0 };
+        const mini = make('mini', box), lag = make('fill lag', mini);
+        l = { box, text, mini, lag, bar: make('fill', mini), keep: 1, hot: 0, streak: make('streak', name), lift: 0 };
         this.labels.set(o.id, l);
       }
       const d = Math.hypot(o.x - b.x, o.z - b.z);
@@ -446,8 +494,13 @@ export class Hud {
       const streak = o.streak >= STREAK ? String(o.streak) : '';
       if (l.streak.textContent !== streak) l.streak.textContent = streak;
       close.push({ l, x: p.x, y: p.y, d });
-      l.box.style.opacity = String(clamp(1.5 - d / 110, 0.35, 1));
-      l.bar.style.transform = `scaleX(${clamp(o.health / this.world.config.boats[o.type].health, 0, 1)})`;
+      const health = clamp(o.health / this.world.config.boats[o.type].health, 0, 1);
+      // The pale part follows slowly, which shows how much a hit took.
+      l.hot = Math.max(0, l.hot - dt * 1.1);
+      l.keep = health > l.keep ? health : l.hot > 0.6 ? l.keep : Math.max(health, l.keep - dt * 0.7);
+      l.box.style.opacity = String(Math.max(clamp(1.5 - d / 110, 0.35, 1), clamp(l.hot * 3, 0, 1)));
+      l.bar.style.transform = `scaleX(${health})`;
+      l.lag.style.transform = `scaleX(${l.keep})`;
     }
     // The closest boat keeps its place. A name that would cover it moves above it.
     for (const { l, x, y, d } of close.sort((a, c) => a.d - c.d)) {

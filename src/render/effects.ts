@@ -46,6 +46,8 @@ export class Effects {
   /** The paint of a boat, for pieces that fly off it. */
   paint: (id: number) => THREE.Color | null = () => null;
   /** Later parts of a big explosion. */
+  /** Holes from shells. They smoke for a moment, and move along with the boat. */
+  private readonly wounds: { boat: number; ahead: number; side: number; left: number; due: number }[] = [];
   private readonly later: { left: number; act: () => void }[] = [];
 
   constructor(private readonly world: World, private readonly foam: FoamField, private readonly water: Water, private readonly tint: WakeTint) {}
@@ -54,7 +56,7 @@ export class Effects {
   reset(): void {
     this.particles.clear();
     this.trails.clear();
-    this.ripples.length = this.rings.length = this.later.length = this.chunks.length = 0;
+    this.ripples.length = this.rings.length = this.later.length = this.chunks.length = this.wounds.length = 0;
   }
 
   private flash(x: number, y: number, z: number, power: number): void {
@@ -367,7 +369,7 @@ export class Effects {
       case 'hit': {
         // Steel answers a shell on the side it came from.
         const by = this.world.boats.find((o) => o.id === e.by && o.id !== e.boat), dx = (by?.x ?? x) - x, dz = (by?.z ?? z) - z, d = Math.hypot(dx, dz) || 1, bx = dx / d, bz = dz / d, px = x + bx * 1.1, pz = z + bz * 1.1, paint = this.paint(e.boat);
-        if (e.cause === 'cannon') { this.explosion(px, e.y + 0.35, pz, 0.62, paint); this.spit(px, e.y + 1, pz, [bx * 0.86, 0.5, bz * 0.86], 26, 17, sea()); }
+        if (e.cause === 'cannon') { this.explosion(px, e.y + 0.35, pz, 0.62, paint); this.spit(px, e.y + 1, pz, [bx * 0.86, 0.5, bz * 0.86], 34, 19, sea()); if (by && b && this.wounds.length < 12) { const s = Math.sin(b.heading), c = Math.cos(b.heading); this.wounds.push({ boat: b.id, ahead: (bx * s + bz * c) * 2.2, side: (bx * c - bz * s) * 0.9, left: 1.5, due: 0 }); } }
         else if (e.cause === 'ram' || e.cause === 'surfacing') { this.spit(px, e.y + 1, pz, [bx * 0.4, 0.92, bz * 0.4], 34, 14, sea()); this.fling(px, e.y + 1, pz, 7, 7, 0.2, 1, sea(), paint); }
         break;
       }
@@ -573,6 +575,8 @@ export class Effects {
       }
     }
 
+    this.smokeWounds(f, dt);
+
     for (const t of f.torpedoes) {
       const s = Math.sin(t.heading), c = Math.cos(t.heading), y = this.world.seaHeightAt(t.x, t.z);
       this.foam.stamp(t.x - s * 1.6, t.z - c * 1.6, 0.85, 7 * dt);
@@ -625,6 +629,19 @@ export class Effects {
         const a = Math.random() * 6.283, r = 3 + Math.random() * w.radius * 0.6;
         const x = s.whirlX + Math.sin(a) * r, z = s.whirlZ + Math.cos(a) * r, v = 9 + 60 / r;
         this.particles.spawn({ look: Math.random() < 0.5 ? Look.Spray : Look.Mist, x, y: this.world.seaHeightAt(x, z, time) + 0.2, z, vx: Math.cos(a) * -v, vy: 1.5 + Math.random() * 2.5, vz: Math.sin(a) * v, size: 0.5 + Math.random() * 0.8, grow: 1.6, life: 0.8, alpha: 0.4, gravity: 5 });
+      }
+    }
+  }
+
+  private smokeWounds(f: Frame, dt: number): void {
+    for (let i = this.wounds.length - 1; i >= 0; i--) {
+      const q = this.wounds[i]!, b = f.boats.find((o) => o.id === q.boat);
+      q.left -= dt;
+      if (q.left <= 0 || !b || b.sunk || b.submerge > 0.3) { this.wounds.splice(i, 1); continue; }
+      const s = Math.sin(b.heading), c = Math.cos(b.heading), x = b.x + s * q.ahead + c * q.side, z = b.z + c * q.ahead - s * q.side, k = q.left / 1.5;
+      for (q.due += dt; q.due > 0.035; q.due -= 0.035) {
+        this.particles.spawn({ look: Look.Smoke, x, y: b.y + 1.1, z, vx: b.vx * 0.35 + rnd(0.4), vy: 1.6 + Math.random(), vz: b.vz * 0.35 + rnd(0.4), size: 0.28 + Math.random() * 0.22, grow: 1.3, life: 0.7 + Math.random() * 0.5, alpha: 0.5 * k, color: DARK, gravity: -0.5, drag: 1.2 });
+        if (k > 0.55 && Math.random() < 0.5) this.particles.spawn({ look: Look.Flame, x, y: b.y + 0.6, z, vx: b.vx * 0.9, vy: 0.5, vz: b.vz * 0.9, size: 0.5 + Math.random() * 0.35, grow: 0.5, life: 0.25 + Math.random() * 0.2, alpha: 0.9, color: FIRE, gravity: -1, drag: 0.6 });
       }
     }
   }

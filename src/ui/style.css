@@ -80,13 +80,26 @@ kbd { display: inline-block; min-width: 1.85em; padding: 0.12em 0.5em; margin-ri
 .friend .fill { background: #7cc4ff; }
 .mini { width: 62px; height: 5px; background: rgb(9 14 19 / 0.7); }
 .fill { height: 100%; transform-origin: left; background: #eef2f5; }
+.mini { position: relative; }
+.mini .fill { position: absolute; inset: 0; }
+.mini .lag, .friend .mini .lag { background: #ffb9a4; }
+.mini::after { content: ''; position: absolute; inset: -2px; background: #fff; opacity: 0; }
+.mini.show::after { animation: struck 0.22s ease-out; }
+@keyframes struck { from { opacity: 1; } }
 #aim i { position: absolute; width: 58px; height: 58px; margin: -29px; border: 2px solid var(--amber); border-radius: 50%; clip-path: polygon(0 0, 32% 0, 32% 100%, 68% 100%, 68% 0, 100% 0, 100% 100%, 0 100%); opacity: 0; transform: scale(1.5); transition: opacity 0.12s, transform 0.12s; }
 #aim.on i { opacity: 1; transform: none; }
 #aim.tall { filter: drop-shadow(0 0 2px #0a0f14) drop-shadow(0 0 3px #0a0f14); }
 #aim.on.tall::after { content: attr(data-left); position: absolute; left: 0; top: 30px; transform: translateX(-50%); color: var(--amber); font: 700 26px/0.7 var(--head); letter-spacing: 3px; }
-#hit-mark i { position: absolute; width: 26px; height: 26px; margin: -13px; opacity: 0; background: linear-gradient(45deg, transparent 46%, #fff 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, #fff 46% 54%, transparent 54%); }
-#hit-mark.show i { animation: hit 0.28s ease-out; }
-@keyframes hit { from { opacity: 1; transform: scale(1.7); } to { opacity: 0; transform: scale(0.9); } }
+#hit-mark { --size: calc(30px + 14px * var(--hard, 0)); color: color-mix(in srgb, var(--amber) calc(var(--hard, 0) * 100%), #fff); }
+#hit-mark[hidden], .dealt[hidden] { display: none; }
+#hit-mark i { position: absolute; width: var(--size); height: var(--size); margin: calc(var(--size) / -2); opacity: 0; transform: rotate(45deg); filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.9)); background: linear-gradient(currentcolor, currentcolor) 50% 0 / 3px 34% no-repeat, linear-gradient(currentcolor, currentcolor) 50% 100% / 3px 34% no-repeat, linear-gradient(currentcolor, currentcolor) 0 50% / 34% 3px no-repeat, linear-gradient(currentcolor, currentcolor) 100% 50% / 34% 3px no-repeat; }
+#hit-mark.show i { animation: hit 0.36s ease-out; }
+#hit-mark.sank { --size: 52px; color: var(--alert); }
+#hit-mark.sank.show i { animation-duration: 0.6s; }
+@keyframes hit { from { opacity: 1; transform: rotate(45deg) scale(1.7); } 25% { transform: rotate(45deg); } 60% { opacity: 1; } to { opacity: 0; transform: rotate(45deg); } }
+.dealt { font: italic 700 32px/1 var(--head); text-shadow: 0 1px 3px rgb(0 0 0 / 0.9); will-change: transform; }
+.dealt.heavy { color: var(--amber); }
+.dealt.sank { color: var(--alert); }
 .threat::before { content: ''; position: absolute; left: -17px; top: -20px; border: 17px solid transparent; border-top: 0; border-bottom: 26px solid var(--alert); transform: scale(var(--near)); filter: drop-shadow(0 0 8px var(--alert)); animation: blink 0.24s steps(2, jump-none) infinite; }
 @keyframes blink { from { opacity: 1; } to { opacity: 0.45; } }
 .hurt::before { content: ''; position: absolute; left: -48px; top: 0; width: 96px; height: 15px; background: var(--alert); clip-path: polygon(0 100%, 50% 0, 100% 100%, 50% 45%); }

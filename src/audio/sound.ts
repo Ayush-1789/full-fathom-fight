@@ -308,7 +308,7 @@ export class Sound {
         if (e.cause === 'cannon') this.play('explosion2', 0.5, 1.15);
         if (own) this.tone(95, 34, 0.3, 0.6, 'sine');
         // A dry tick tells the player their shot counted, however far away.
-        if (e.by === me.id && !own) { this.place = null; this.tone(1500, 1150, 0.06, 0.2, 'square'); }
+        if (e.by === me.id && !own) { this.place = null; const hard = clamp(e.amount / 40, 0, 1); this.play('hullHit2', 0.5 + 0.3 * hard, 1.5 - 0.35 * hard); this.tone(1250, 760, 0.07, 0.2, 'triangle'); this.tone(2300, 1900, 0.03, 0.07, 'square'); }
         break;
       case 'protected': this.tone(900, 1300, 0.12, 0.12, 'triangle'); break;
       case 'ram': this.play('hullHit1', clamp(e.impact / 14, 0.3, 1.3), 0.7); break;

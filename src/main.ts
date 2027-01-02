@@ -730,4 +730,4 @@ void renderer.load().finally(() => {
 });
 
 // Lets tests and the browser console look at the running game.
-if (import.meta.env.DEV) Object.assign(window, { game: { replay, world, session, skirmish, renderer, config, bindings, touch, player, online, career, setOwnLook, get tutorial() { return tutorial; } } });
+if (import.meta.env.DEV) Object.assign(window, { game: { replay, hud, world, session, skirmish, renderer, config, bindings, touch, player, online, career, setOwnLook, get tutorial() { return tutorial; } } });
