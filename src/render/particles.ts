@@ -35,6 +35,11 @@ function fireFilm(): THREE.Texture {
   return t;
 }
 
+/** Four clumps of thrown water: red tears them into drops as they age, green is mist and blue is light and shade. */
+function dropsPicture(): THREE.Texture {
+  return new THREE.TextureLoader().load('./effects/drops.webp', undefined, undefined, () => console.warn('Missing the picture of spray'));
+}
+
 /** One pool of camera-facing pictures for mist, spray, sparks, fire, smoke and pieces that fly. */
 export class Particles {
   readonly mesh: THREE.Mesh;
@@ -56,7 +61,7 @@ export class Particles {
       transparent: true, depthWrite: false,
       // Premultiplied, so mist can cover and sparks can glow in the same draw.
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { uSun: { value: SUN_IN_SKY }, uFocus: focus, uNight: mood.uNight, uFlash: mood.uFlash, uNoise: noiseMap, uTide: tide, uFire: { value: fireFilm() } },
+      uniforms: { uSun: { value: SUN_IN_SKY }, uFocus: focus, uNight: mood.uNight, uFlash: mood.uFlash, uNoise: noiseMap, uTide: tide, uFire: { value: fireFilm() }, uDrops: { value: dropsPicture() } },
       vertexShader: `
         attribute vec4 aPlace, aTint, aMotion; varying vec2 vP; varying vec4 vTint; varying float vLook; varying float vSeed; varying float vGlow; varying vec4 vFilm; varying vec2 vMore; uniform vec3 uSun, uFocus; uniform float uTide;
         void main(){
@@ -90,6 +95,7 @@ export class Particles {
             if (blast) { float first = aTint.z > 1.5 ? 24. : 0.; b = min(b, 23.) + first; a += first; vFilm = vec4(vec2(mod(a, 8.), 7. - floor(a / 8.)) + at, vec2(mod(b, 8.), 7. - floor(b / 8.)) + at) / 8.; }
             else { a = mod(a, 32.); b = mod(b, 32.); vec2 s = vec2(.0625, .125); vFilm = vec4((vec2(mod(a, 16.), 1. - floor(a / 16.)) + at) * s, (vec2(mod(b, 16.), 1. - floor(b / 16.)) + at) * s); }
           } else if (vLook > 7.5 && vLook < 8.5) vMore.x = aMotion.x;
+          else { float k = floor(vSeed * 3.999); vFilm.xy = (vP * .48 + .5 + vec2(mod(k, 2.), floor(k * .5))) * .5; }
           vec3 look = normalize(aPlace.xyz - cameraPosition);
           vGlow = pow(max(dot(look, uSun), 0.), 5.);
           gl_Position = projectionMatrix * v;
@@ -98,7 +104,7 @@ export class Particles {
           gl_Position.z = near.z / near.w * gl_Position.w;
         }`,
       fragmentShader: `
-        varying vec2 vP; varying vec4 vTint; varying float vLook, vSeed, vGlow; varying vec4 vFilm; varying vec2 vMore; uniform float uNight; uniform vec4 uFlash; uniform sampler2D uFire;
+        varying vec2 vP; varying vec4 vTint; varying float vLook, vSeed, vGlow; varying vec4 vFilm; varying vec2 vMore; uniform float uNight; uniform vec4 uFlash; uniform sampler2D uFire, uDrops;
         ${NOISE_GLSL}
         #define n gn
         void main(){
@@ -142,16 +148,11 @@ export class Particles {
             gl_FragColor = vec4(vTint.rgb * (d * d * .55 + smoothstep(.55, 1., d) * 1.1) * vTint.a, 0.);
             return;
           }
-          float a;
-          if (vLook < .5) a = smoothstep(1., .1, r + (n(q) - .5) * .9) * (.45 + .75 * n(q * 2.3)) * smoothstep(1., .45, r);
-          else {
-            // A clump of drops with torn edges
-            float d = n(q * 2.) * .5 + n(q * 5.) * .3 + n(q * 11.) * .2;
-            a = smoothstep(.34, .78, d + (1. - r) * .62 - .22) * smoothstep(1., .55, r);
-          }
-          a *= vTint.a;
+          // Spray is torn into drops, mist is soft. As it gets old, more of it is gone.
+          vec3 t = texture2D(uDrops, vFilm.xy).rgb;
+          float left = pow(vTint.a, .6), a = vLook < .5 ? t.g * vTint.a : smoothstep(1. - left, 1.5 - left, t.r) * min(left * 1.8, 1.) * .9;
           // Back-lit by the low sun.
-          vec3 c = vTint.rgb * (vec3(.62, .66, .74) + vec3(1., .66, .38) * (.22 + vGlow * 1.5)) * day;
+          vec3 c = vTint.rgb * (vec3(.62, .66, .74) + vec3(1., .66, .38) * (.22 + vGlow * 1.5)) * day * (.62 + .75 * t.b);
           gl_FragColor = vec4(c * a, a);
         }`,
     }));

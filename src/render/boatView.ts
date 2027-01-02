@@ -28,6 +28,7 @@ export class BoatView {
   private pitch = 0;
   private roll = 0;
   private squash = 0;
+  private rise = 0;
   private squashSpeed = 0;
   private down = 0;
   private dim = 0;
@@ -161,7 +162,10 @@ export class BoatView {
     this.squashSpeed += (-this.squash * 300 - this.squashSpeed * 20) * dt;
     this.squash = clamp(this.squash + this.squashSpeed * dt, -0.06, 0.06);
 
-    this.group.position.set(b.x, b.y + 0.02 - b.submerge * 1.5, b.z);
+    // A fast boat rides up on its stern, so the jets stay out of the water when the bow comes up.
+    const low = b.airborne || isUnder(b) || b.divePhase !== 'surface' ? 0 : clamp(at(-5, 0) - 0.25 - (b.y - 5 * Math.sin(this.pitch)), 0, 0.8);
+    this.rise += (low - this.rise) * damp(9, dt);
+    this.group.position.set(b.x, b.y + 0.02 + this.rise - b.submerge * 1.5, b.z);
     this.group.rotation.set(-this.pitch, b.heading, this.roll);
     this.group.scale.set(1 - this.squash * 0.5, 1 + this.squash, 1 - this.squash * 0.5);
 
