@@ -1,20 +1,22 @@
 import * as THREE from 'three';
 import { seededRandom } from '../core/math';
-import { glow, outdoor, scanned } from './materials';
+import { glass, glow, outdoor, scanned } from './materials';
 import { skyUniforms } from './sky';
 import { Builder, frustum, loft, type Section } from './shapes';
 
-type ShipMaterial = 'hull' | 'red' | 'deck' | 'white' | 'dark' | 'glass' | 'lamp' | 'boxA' | 'boxB' | 'boxC' | 'boxD';
+type ShipMaterial = 'hull' | 'red' | 'boat' | 'deck' | 'white' | 'dark' | 'glass' | 'lit' | 'lamp' | 'boxA' | 'boxB' | 'boxC' | 'boxD';
 
 const shipMaterials = (): Record<ShipMaterial, THREE.Material> => {
   const box = (color: string) => scanned('container_side', { color, metalness: 0.2 });
   return {
     hull: scanned('painted_steel', { color: '#2f4356', metalness: 0.25 }),
     red: scanned('painted_steel', { color: '#74281d', metalness: 0.25 }),
+    boat: scanned('painted_steel', { color: '#c4501c', metalness: 0.05 }),
     deck: scanned('painted_steel', { color: '#6a4434', metalness: 0.25 }),
     white: scanned('painted_steel', { color: '#bdb7a8', metalness: 0.1 }),
     dark: outdoor(new THREE.MeshStandardMaterial({ color: '#1b1e22', metalness: 0.4, roughness: 0.6 })),
-    glass: outdoor(new THREE.MeshStandardMaterial({ color: '#070b10', metalness: 0.9, roughness: 0.12 })),
+    glass: glass(),
+    lit: outdoor(glow('#ffb56b', 1.2)),
     lamp: outdoor(glow('#ffc27a', 7)),
     boxA: box('#93432a'), boxB: box('#34536e'), boxC: box('#8e908c'), boxD: box('#4b6251'),
   };
@@ -43,9 +45,38 @@ export function makeFreighter(kind: Ship = 'cargo'): THREE.Group {
   const levels = wreck ? 2 : 4;
   for (let i = 0; i < levels; i++) {
     b.box('white', [8.8 - i * 0.5, 2.5, 8 - i * 0.8], { at: [0, 7.7 + i * 2.6, -22.5 - i * 0.2] });
-    b.box('glass', [8.9 - i * 0.5, i === levels - 1 ? 1.1 : 0.65, 7 - i * 0.8], { at: [0, 8 + i * 2.6, -22.4 - i * 0.2] });
-    b.box('glass', [7 - i * 0.4, i === levels - 1 ? 1.1 : 0.65, 8.1 - i * 0.8], { at: [0, 8 + i * 2.6, -22.5 - i * 0.2] });
+    // Panes on all four sides. The top floor is the bridge, with larger ones close together.
+    const top = i === levels - 1 && !wreck, tall = top ? 1.15 : 0.72, wide = top ? 0.98 : 0.66, every = top ? 1.14 : 1.3;
+    const w = 8.8 - i * 0.5, l = 8 - i * 0.8, y = 8 + i * 2.6, z = -22.5 - i * 0.2;
+    const row = (length: number, place: (at: number) => void) => { const n = Math.floor((length - 0.5) / every); for (let k = 0; k < n; k++) place((k - (n - 1) / 2) * every); };
+    // Somebody is home behind a few of them.
+    let pane = i * 3;
+    const glazing = () => (!wreck && !top && ++pane % 4 === 0 ? 'lit' : 'glass');
+    row(l, (at) => b.box(glazing(), [w + 0.06, tall, wide], { at: [0, y, z + at] }));
+    row(w, (at) => b.box(glazing(), [wide, tall, l + 0.06], { at: [at, y, z] }));
+    // Every floor ends in a walkway with a rail.
+    if (i) {
+      b.box('deck', [w + 1.5, 0.14, l + 1.6], { at: [0, y - 1.5, z] });
+      for (const s of [-1, 1]) b.box('white', [0.07, 0.5, l + 1.6], { at: [s * (w / 2 + 0.72), y - 1.05, z] }).box('white', [w + 1.5, 0.5, 0.07], { at: [0, y - 1.05, z + s * (l / 2 + 0.77)] });
+    }
   }
+  // A white line where the paint for under water begins, bars that take the knocks at a pier, and portholes.
+  for (const s of [-1, 1]) {
+    if (!wreck) b.box('white', [0.1, 0.16, 36], { at: [s * 5.13, 1.12, -4] });
+    b.box('dark', [0.22, 0.24, 38], { at: [s * 5.14, 4.5, -5] });
+    for (let z = -20; z <= 10; z += 5) b.box('hull', [0.18, 3.3, 0.24], { at: [s * 5.13, 2.85, z] });
+    for (let z = -28; z <= -16; z += 1.7) b.tube('glass', 0.26, 0.14, { at: [s * (z < -26 ? 4.86 : 5.08), 5.2, z], turn: [0, 0, Math.PI / 2] }, 10);
+    // An anchor at the bow, and bollards on the deck.
+    b.tube('dark', 0.5, 0.3, { at: [s * 3.32, 5.5, 23.4], turn: [0, 0.42 * s, Math.PI / 2] }, 12).box('dark', [0.22, 1.5, 0.3], { at: [s * 3.3, 4.7, 23.5], turn: [0, 0.42 * s, 0.14 * s] }).box('dark', [0.26, 0.3, 1.5], { at: [s * 3.14, 4, 23.5], turn: [0, 0.42 * s, 0.14 * s] });
+    for (const z of [-29, 21.5, 25]) for (const d of [-0.4, 0.4]) b.tube('dark', 0.17, 0.7, { at: [s * (z > 24 ? 1.9 : 3.2), z > 24 ? 7.5 : 6.9, z + d] }, 8);
+    if (!wreck) {
+      // A covered lifeboat under its arms.
+      b.add('boat', new THREE.CapsuleGeometry(0.95, 3.1, 4, 12), { at: [s * 5.05, 11.5, -20.6], turn: [Math.PI / 2, 0, 0], scale: [0.9, 1, 1] }, true).box('boat', [0.9, 0.5, 1.5], { at: [s * 5.05, 12.3, -21.4] }).box('glass', [0.94, 0.24, 1.3], { at: [s * 5.05, 12.35, -21.4] });
+      for (const z of [-22.4, -18.8]) b.box('white', [0.2, 3, 0.2], { at: [s * 4.7, 11.6, z] }).box('white', [1.1, 0.2, 0.2], { at: [s * 5, 13.1, z] });
+    }
+  }
+  for (const x of [-1.5, 1.5]) b.tube('white', 0.3, 1.3, { at: [x, 7.1, 23] }, 10).add('white', new THREE.SphereGeometry(0.52, 10, 6), { at: [x, 7.8, 23] }, true);
+  b.box('dark', [2.2, 0.9, 1.1], { at: [0, 7.1, 25] }).tube('dark', 0.55, 2.6, { at: [0, 7.5, 24.4], turn: [0, 0, Math.PI / 2] }, 12);
   if (!wreck) {
     b.box('white', [11, 0.3, 4], { at: [0, 16.7, -22] });
     b.add('hull', frustum({ x: 1.4, z0: -1.8, z1: 1.8, y: 0 }, { x: 1.1, z0: -1.7, z1: 1, y: 5 }), { at: [0, 14.5, -27.4] });
@@ -78,7 +109,8 @@ export function makeFreighter(kind: Ship = 'cargo'): THREE.Group {
     b.box('white', [9.6, 0.35, 1.4], { at: [0, 8.4, 8] });
   }
   if (kind === 'icebreaker') {
-    b.box('white', [7.4, 3.6, 13], { at: [0, 8.2, -10] }).box('glass', [7.5, 0.7, 11.6], { at: [0, 8.7, -10] });
+    b.box('white', [7.4, 3.6, 13], { at: [0, 8.2, -10] });
+    for (let z = -15; z <= -5; z += 1.25) b.box('glass', [7.46, 0.75, 0.7], { at: [0, 8.7, z] });
     b.tube('white', 5, 0.3, { at: [0, 8, 20] }, 28).tube('dark', 5.1, 0.12, { at: [0, 7.9, 20] }, 28);
     b.tube('white', 0.18, 13, { at: [0, 16.4, -8] }, 8, 0.1);
     b.add('white', new THREE.SphereGeometry(1.7, 16, 10), { at: [2, 11.4, -13] }, true);

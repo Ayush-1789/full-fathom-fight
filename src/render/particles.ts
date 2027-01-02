@@ -85,7 +85,7 @@ export class Particles {
           if (vLook > 2.5) {
             // A rolling ball that burns away from the edges. The colour's first value is its heat.
             float d = n(q * 1.6) * .55 + n(q * 3.7) * .3 + n(q * 8.) * .15;
-            float body = smoothstep(.95, .25, r + (d - .5) * 1.1) * smoothstep(1., .7, r);
+            float body = smoothstep(.95, .25, r + (d - .5) * 1.9) * smoothstep(1., .7, r);
             if (vLook > 3.5) {
               float a = body * vTint.a * (.55 + .6 * d);
               vec3 c = vTint.rgb * (.55 + .9 * d) * (vec3(.7, .75, .85) + vec3(1., .62, .34) * vGlow * 1.4) * mix(day, 1., .25);

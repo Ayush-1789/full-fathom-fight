@@ -63,11 +63,14 @@ const COVER = {
   snow: `${FACE}
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.72, .78, .85), smoothstep(.40, .72, face.y + (gn(vOut.xz * .9) - .5) * .5) * smoothstep(.6, 1.6, vOut.y));`,
   ice: `${FACE}
-    float side = vOut.x + vOut.z * 1.37;
-    float bands = gn(vec2(side * .10, vOut.y * 1.5)) * .55 + gn(vec2(side * .9, vOut.y * .35 + 7.)) * .45;
-    float veins = smoothstep(.10, .0, abs(gn(vec2(side * .22, vOut.y * .5 + 3.)) - .5));
-    vec3 old = mix(vec3(.13, .29, .37), vec3(.46, .60, .67), smoothstep(.22, .78, bands)) * (.82 + .36 * gn(vec2(side * 3.1, vOut.y * 2.7)));
-    old = mix(old, vec3(.07, .25, .36), veins * .5);
+    // Old snow in layers that lean and bend, and a few deep blue cracks.
+    float side = vOut.x + vOut.z * 1.37, other = vOut.x * 1.21 - vOut.z;
+    float warp = gn(vec2(other * .09, vOut.y * .17)), wide = gn(vec2(side * .07 + 5., vOut.y * .11 + warp));
+    float layers = gn(vec2(side * .045 + warp, vOut.y * .62 + side * .11 + warp * 3.1));
+    float crack = smoothstep(.045, .0, abs(gn(vec2(side * .10 + warp * 1.7, vOut.y * .13 - other * .05)) - .52)) * smoothstep(.35, .6, wide);
+    float grain = gn(vec2(side * 1.9 + warp * 4., vOut.y * 2.3)) * .6 + gn(vec2(other * 4.3, vOut.y * 3.9)) * .4;
+    vec3 old = mix(vec3(.15, .32, .41), vec3(.47, .60, .67), smoothstep(.18, .80, layers * .45 + wide * .55)) * (.84 + .32 * grain);
+    old = mix(old, vec3(.05, .23, .36), crack * .7);
     float fresh = gn(vOut.xz * .28) * .6 + gn(vOut.xz * 1.3) * .4;
     diffuseColor.rgb = mix(old, vec3(.70, .75, .80) * (.74 + .34 * fresh + .08 * gn(vOut.xz * 6.)), smoothstep(.42, .80, face.y + (fresh - .5) * .35));`,
 };
@@ -141,6 +144,10 @@ export function scanned(name: string, options: THREE.MeshStandardMaterialParamet
     roughnessMap: arm, metalnessMap: arm, metalness: 1, roughness: 1, ...options,
   }), 1.4, grime);
 }
+
+/** Window glass: dark, but it mirrors the sky. */
+export const glass = (height?: number) =>
+  outdoor(new THREE.MeshStandardMaterial({ color: '#303d48', metalness: 0.9, roughness: 0.1 }), height);
 
 export const glow = (color: string, power: number) =>
   new THREE.MeshStandardMaterial({ color: '#000000', emissive: color, emissiveIntensity: power, roughness: 1 });

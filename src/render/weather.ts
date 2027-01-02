@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import type { World } from '../core/world';
-import { mood } from './materials';
+import { focus, mood } from './materials';
 import { SUN_LIGHT } from './sky';
 
 interface Look { sun: string; sunPower: number; sky: number; fog: string; fogAmount: number; haze: number; tint: readonly [number, number, number, number] }
@@ -13,8 +13,12 @@ const DAY: Record<string, Look> = {
 };
 const STORM: Look = { sun: '#8fa8d8', sunPower: 0.32, sky: 0.17, fog: '#05080d', fogAmount: 0.0034, haze: 330, tint: [1, 1, 1, 0] };
 const DROPS = 1500, BOX = 34;
+/** Snowflakes on a calm day, and in a storm. */
+const FLAKES = { day: 3200, storm: 6500 };
+/** Maps where it snows. */
+const COLD = ['ice'];
 
-/** Light for each map, and the night storm: rain, lightning and the searchlight. */
+/** Light for each map, snow where it is cold, and the night storm: rain, lightning and the searchlight. */
 export class Weather {
   readonly group = new THREE.Group();
   /** Called when lightning strikes, with its distance from 0 (close) to 1. */
@@ -23,12 +27,14 @@ export class Weather {
   private readonly flash = new THREE.HemisphereLight('#a9bdff', '#2a3350', 0);
   private readonly spots = [0, Math.PI].map(() => new THREE.SpotLight('#ffe0a6', 0, 0, 0.2, 0.55, 0));
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly snow: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private bolt: THREE.Mesh | null = null;
   private strikeIn = 3;
   private age = 9;
   private power = 0;
 
-  constructor(private readonly world: World, private readonly scene: THREE.Scene, shadowSize: number) {
+  /** `amount` is the share of the snowflakes that is drawn. */
+  constructor(private readonly world: World, private readonly scene: THREE.Scene, shadowSize: number, private readonly amount = 1) {
     const { sun } = this;
     sun.position.copy(SUN_LIGHT).multiplyScalar(300);
     sun.castShadow = true;
@@ -67,6 +73,8 @@ export class Weather {
     this.rain.frustumCulled = false;
     this.rain.renderOrder = 7;
     this.group.add(this.rain);
+    this.snow = this.makeSnow();
+    this.group.add(this.snow);
     this.set();
   }
 
@@ -90,10 +98,61 @@ export class Weather {
     Object.assign(this.sun.shadow.camera, { left: -wide, right: wide, top: wide * 0.53, bottom: -wide * 0.53 });
     this.sun.shadow.camera.updateProjectionMatrix();
     for (const s of this.spots) s.visible = this.storm;
-    this.rain.visible = this.flash.visible = this.storm;
+    const { snow, snowing, storm } = this, { uWind, uThick } = snow.material.uniforms;
+    this.rain.visible = storm && !snowing;
+    this.flash.visible = storm;
+    snow.visible = snowing;
+    snow.geometry.instanceCount = Math.round(FLAKES[storm ? 'storm' : 'day'] * this.amount);
+    uWind!.value.set(...(storm ? [13, -4.6, 5] : [1.8, -1.9, 0.9]));
+    uThick!.value = storm ? 0.8 : 0.75;
     this.age = 9;
     this.strikeIn = 2.5;
     this.dropBolt();
+  }
+
+  get snowing(): boolean {
+    return COLD.includes(this.world.place.id);
+  }
+
+  private makeSnow(): typeof this.snow {
+    const at = new Float32Array(FLAKES.storm * 4);
+    for (let i = 0; i < at.length; i++) at[i] = Math.random();
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.setAttribute('aAt', new THREE.InstancedBufferAttribute(at, 4));
+    const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uWind: { value: new THREE.Vector3() }, uThick: { value: 1 }, uFlash: mood.uFlash, uNight: mood.uNight, uFocus: focus },
+      // Like the rain, a box of flakes travels with the camera. Every third flake is in a smaller box, so there are always some close by.
+      vertexShader: `attribute vec4 aAt; uniform float uTime, uThick; uniform vec3 uWind, uFocus; varying vec2 vP; varying float vA;
+        void main(){
+          float box = aAt.w < .34 ? 26. : 64., own = fract(aAt.w * 57.3);
+          vec3 p = aAt.xyz * box + uWind * uTime * (.75 + .5 * own);
+          p.xz += vec2(sin(uTime * (.9 + own) + aAt.x * 40.), cos(uTime * (1.2 - .5 * own) + aAt.z * 40.)) * (.25 + .5 * own);
+          p = mod(p - cameraPosition, box) - box * .5;
+          float d = length(p);
+          // Never right in front of the camera, and thin in front of the player's boat.
+          vec3 sight = uFocus - cameraPosition;
+          float along = dot(p, sight) / max(dot(sight, sight), .01), beside = length(p - sight * along);
+          vA = smoothstep(2.5, 7., d) * smoothstep(box * .5, box * .34, d) * mix(1., mix(.2, 1., smoothstep(1., 4.5, beside)), smoothstep(1.1, .9, along)) * uThick;
+          // Far flakes stay large enough to be seen, and become fainter instead.
+          float size = .028 + .040 * own, least = d * .0017;
+          vA *= min(size / least, 1.);
+          vec4 v = viewMatrix * vec4(p + cameraPosition, 1.);
+          v.xy += position.xy * max(size, least);
+          vP = position.xy;
+          gl_Position = projectionMatrix * v;
+        }`,
+      fragmentShader: `varying vec2 vP; varying float vA; uniform vec4 uFlash; uniform float uNight;
+        void main(){
+          float a = smoothstep(1., .25, length(vP)) * vA;
+          gl_FragColor = vec4(mix(vec3(.86, .90, .95), vec3(.20, .25, .33) + uFlash.w * .6, uNight), a);
+        }`,
+    }));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 7;
+    return mesh;
   }
 
   private dropBolt(): void {
@@ -132,6 +191,7 @@ export class Weather {
   }
 
   update(time: number, dt: number, camera: THREE.Camera): void {
+    if (this.snowing) this.snow.material.uniforms.uTime!.value = time % 1000;
     if (!this.storm) return;
     this.rain.material.uniforms.uTime!.value = time % 1000;
     this.rain.material.uniforms.uEye!.value.copy(camera.position);

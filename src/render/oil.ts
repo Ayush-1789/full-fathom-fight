@@ -5,7 +5,7 @@ import type { MapConfig, ObstacleConfig } from '../core/types';
 import type { PieceView } from './bay';
 import { stoneMaterials } from './buildings';
 import { groundHeight } from './ground';
-import { glow, outdoor, scanned } from './materials';
+import { glass, glow, outdoor, scanned } from './materials';
 import { Builder } from './shapes';
 
 type OilMaterial = 'yellow' | 'white' | 'grey' | 'rust' | 'red' | 'dark' | 'glass' | 'lamp' | 'alarm' | 'flame';
@@ -16,7 +16,7 @@ const paints = (wet: number): Record<OilMaterial, THREE.MeshStandardMaterial> =>
   return {
     yellow: steel('#a8761c'), white: steel('#b4b0a5'), grey: steel('#53595c'), rust: steel('#6b3a26'), red: steel('#8d2b1d'),
     dark: outdoor(new THREE.MeshStandardMaterial({ color: '#191c1f', metalness: 0.4, roughness: 0.65 }), wet),
-    glass: outdoor(new THREE.MeshStandardMaterial({ color: '#070b10', metalness: 0.9, roughness: 0.12 }), wet),
+    glass: glass(wet),
     lamp: outdoor(glow('#ffd092', 8), wet), alarm: glow('#ff2412', 0.8), flame: glow('#ff8a2a', 11),
   };
 };

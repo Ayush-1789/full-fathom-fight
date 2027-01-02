@@ -4,7 +4,7 @@ import { insideLake, waterDepth } from '../core/terrain';
 import type { DamConfig, MapConfig, ObstacleConfig, SeaState } from '../core/types';
 import { stoneMaterials } from './buildings';
 import { groundHeight } from './ground';
-import { glow, mood, NOISE_GLSL, noiseMap, outdoor } from './materials';
+import { glass, glow, mood, NOISE_GLSL, noiseMap, outdoor } from './materials';
 import { Builder, frustum } from './shapes';
 
 type Box = Extract<ObstacleConfig, { kind: 'box' }>;
@@ -89,7 +89,7 @@ export function makeDam(dam: DamConfig): DamView {
   // Power house at the foot.
   b.box('white', [60, 12, 12], { at: [0, GORGE + 5, foot + 12] });
   for (let x = -26; x <= 26; x += 6.5) b.box('lamp', [2.6, 3, 0.2], { at: [x, GORGE + 6, foot + 18.1] });
-  const paint = { ...stoneMaterials(), glass: outdoor(new THREE.MeshStandardMaterial({ color: '#070b10', metalness: 0.9, roughness: 0.12 })) };
+  const paint = { ...stoneMaterials(), glass: glass() };
   group.add(b.build(paint as Record<Stone, THREE.Material>));
 
   const falls = makeFalls(dam);

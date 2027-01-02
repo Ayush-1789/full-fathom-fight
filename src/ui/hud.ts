@@ -27,7 +27,7 @@ const STREAKS = ['', '', 'Two in a row', 'Three in a row', 'Rampage', 'Unstoppab
 const streakName = (n: number) => STREAKS[n] ?? `Terror of the bay, ${n} in a row`;
 
 interface Area { left: number; right: number; top: number; bottom: number }
-interface Label { box: HTMLElement; text: Text; bar: HTMLElement; streak: HTMLElement }
+interface Label { box: HTMLElement; text: Text; bar: HTMLElement; streak: HTMLElement; lift: number }
 
 /** Everything on top of the picture. Plain HTML, and it only reads from the core. */
 export class Hud {
@@ -241,13 +241,16 @@ export class Hud {
     return !e.hidden;
   }
   private pins: { e: HTMLElement; x: number; y: number }[] = [];
+  /** Where the names of boats are now. */
+  private tags: { x: number; y: number; half: number; high: number }[] = [];
 
-  /** Places the names. One that would lie under big text or another name moves down below it. */
+  /** Places the names. One that would cover the name of a boat moves above it. Under big text or another name it moves down. */
   private placePins(dt: number): void {
     const taken = [...this.taken];
     for (const { e, x, y } of this.pins.sort((a, b) => a.y - b.y)) {
       const half = e.textContent!.length * 3.9 + 8, high = 27;
       let low = y;
+      for (const t of this.tags) if (x + half > t.x - t.half && x - half < t.x + t.half && low > t.y - t.high && low - high < t.y) low = t.y - t.high - 1;
       for (let again = true; again;) {
         const t = taken.find((o) => x + half > o.left && x - half < o.right && low > o.top && low - high < o.bottom);
         again = !!t;
@@ -259,6 +262,7 @@ export class Hud {
       e.style.transform = `translate(${x.toFixed(1)}px, ${(y + drop).toFixed(1)}px) translate(-50%, -100%)`;
     }
     this.pins = [];
+    this.tags = [];
   }
 
   /** Names over the fort guns and the supply ship. */
@@ -339,7 +343,7 @@ export class Hud {
     const b = frame.boats.find((o) => o.id === this.me);
     if (!b) return null;
     this.status(b, dt);
-    this.enemies(b, frame);
+    this.enemies(b, frame, dt);
     this.zones(b);
     this.targets(b, frame);
     this.placePins(dt);
@@ -411,7 +415,8 @@ export class Hud {
     return nearest;
   }
 
-  private enemies(b: BoatState, frame: Frame): void {
+  private enemies(b: BoatState, frame: Frame, dt: number): void {
+    const close: { l: Label; x: number; y: number; d: number }[] = [];
     for (const [id, l] of this.labels) if (!frame.boats.some((o) => o.id === id)) { l.box.remove(); this.labels.delete(id); }
     for (const o of frame.boats) {
       if (o.id === this.me) continue;
@@ -421,7 +426,7 @@ export class Hud {
         const name = make('name', box);
         const text = document.createTextNode('');
         name.append(text);
-        l = { box, text, bar: make('fill', make('mini', box)), streak: make('streak', name) };
+        l = { box, text, bar: make('fill', make('mini', box)), streak: make('streak', name), lift: 0 };
         this.labels.set(o.id, l);
       }
       const d = Math.hypot(o.x - b.x, o.z - b.z);
@@ -430,16 +435,29 @@ export class Hud {
       const lit = this.world.lit(o, frame.time);
       const p = o.sunk || (isUnder(o) && !lit) || d > 130 || (o.team !== b.team && this.world.dark(b, o, frame.time)) || this.blocked(b, o) ? null : this.renderer.project(o.x, o.y + 3.6, o.z);
       l.box.hidden = !p;
-      if (!p) continue;
+      if (!p) { l.lift = 0; continue; }
       // A bot may have taken over from somebody who left.
       if (l.text.data !== nameOf(o.id)) l.text.data = nameOf(o.id);
       l.box.style.setProperty('--c', colorOf(this.world, o.id));
       l.box.classList.toggle('friend', o.team === b.team);
       const streak = o.streak >= STREAK ? String(o.streak) : '';
       if (l.streak.textContent !== streak) l.streak.textContent = streak;
-      l.box.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%) scale(${clamp(1.1 - d / 260, 0.65, 1)})`;
+      close.push({ l, x: p.x, y: p.y, d });
       l.box.style.opacity = String(clamp(1.5 - d / 110, 0.35, 1));
       l.bar.style.transform = `scaleX(${clamp(o.health / this.world.config.boats[o.type].health, 0, 1)})`;
+    }
+    // The closest boat keeps its place. A name that would cover it moves above it.
+    for (const { l, x, y, d } of close.sort((a, c) => a.d - c.d)) {
+      const size = clamp(1.1 - d / 260, 0.65, 1), half = (l.text.data.length * 3.9 + 8) * size, high = 24 * size;
+      let low = y;
+      for (let again = true; again;) {
+        const t = this.tags.find((o) => x + half > o.x - o.half && x - half < o.x + o.half && low > o.y - o.high && low - high < o.y);
+        again = !!t;
+        if (t) low = t.y - t.high - 1;
+      }
+      this.tags.push({ x, y: low, half, high });
+      l.lift += (low - y - l.lift) * Math.min(1, dt * 14);
+      l.box.style.transform = `translate(${x.toFixed(1)}px, ${(y + l.lift).toFixed(1)}px) translate(-50%, -100%) scale(${size})`;
     }
   }
 

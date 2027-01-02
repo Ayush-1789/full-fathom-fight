@@ -21,6 +21,9 @@ type Plan =
   | { kind: 'attack'; id: number }
   | { kind: 'dodge'; heading: number };
 
+/** How far ahead a bot looks, in metres, and how much it minds something there. */
+const AHEAD = [[4, 70], [9, 56], [15, 42], [22, 30], [30, 18], [40, 8]] as const;
+
 /**
  * A computer player. It reads the world but only sends inputs, like a person, and it
  * only knows what a person could see: a diver without bubbles is hidden from it.
@@ -312,25 +315,31 @@ export class BotController implements Controller {
     return true;
   }
 
-  /** The heading closest to the wanted one that does not lead into land, rocks, mines or out of the bay. */
+  /** The heading closest to the wanted one that does not lead into land, rocks, mines or out of the bay, seen along the curve the boat will sail. */
   private safeHeading(me: BoatState, want: number): number {
     const { map } = this.world.config;
     const under = isUnder(me);
     const minDepth = under ? this.world.config.dive.minDepth + 0.5 : 1.2;
     const base = me.heading + clamp(wrap(want - me.heading), -1.9, 1.9);
-    let best = base, bestCost = Infinity;
+    let best = base, bestCost = Infinity, clear = Infinity;
+    // A boat cannot turn on the spot. This is the circle it sails at this speed.
+    const speed = Math.hypot(me.vx, me.vz), round = Math.max(3, speed / (this.world.config.boats[me.type].turnRate * 0.8));
     const sea = this.world.sea(), pool = this.world.config.match.whirlpool.radius * 0.55;
     for (let i = 0; i < 13; i++) {
       const off = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * 0.26;
       const h = base + off;
-      let cost = Math.abs(off) * 6 + Math.abs(wrap(h - me.heading)) * 0.5;
-      for (const [d, weight] of [[5, 70], [10, 50], [16, 36], [23, 22], [32, 9]] as const) {
-        const x = me.x + Math.sin(h) * d, z = me.z + Math.cos(h) * d;
+      let cost = Math.abs(off) * 6 + Math.abs(wrap(h - me.heading)) * 0.5, first = Infinity;
+      const swing = wrap(h - me.heading), way = swing < 0 ? -1 : 1;
+      for (const [d, weight] of AHEAD) {
+        // First along the circle, then straight on.
+        const a = Math.min(Math.abs(swing), d / round), to = me.heading + way * a, rest = d - a * round;
+        const x = me.x + round * way * (Math.cos(me.heading) - Math.cos(to)) + Math.sin(to) * rest;
+        const z = me.z + round * way * (Math.sin(to) - Math.sin(me.heading)) + Math.cos(to) * rest;
         const solid = obstacleAt(map, x, z, 2.6, under ? 'divers' : 'boats');
         // Thin ice costs some speed and a little health, so go around if that is easy.
         const thin = solid?.breaks && this.world.config.breaks[solid.breaks]!.ram;
-        if (this.world.depthAt(x, z) < minDepth || (solid && !thin)) cost += weight;
-        else if (thin) cost += weight * (Math.hypot(me.vx, me.vz) > thin + 2 && me.health > 35 ? 0.3 : 0.85);
+        if (this.world.depthAt(x, z) < minDepth || (solid && !thin)) { cost += weight; first = Math.min(first, d); }
+        else if (thin) cost += weight * (speed > thin + 2 && me.health > 35 ? 0.3 : 0.85);
         if (!under && this.world.fires.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 1)) cost += weight * 0.8;
         if (this.world.pieces.some((p) => p.state === 'fuse' && Math.hypot(p.atX - x, p.atZ - z) < (this.world.config.breaks[p.kind]!.blast ? 24 : p.kind === 'pier' || this.world.config.breaks[p.kind]!.calve ? 13 : 6))) cost += weight * 0.8;
         if (Math.hypot(x, z) > map.radius - 4) cost += weight * 0.6;
@@ -338,15 +347,10 @@ export class BotController implements Controller {
         if (sea.whirl > 0 && Math.hypot(x - sea.whirlX, z - sea.whirlZ) < pool) cost += weight * 0.8;
         if (this.world.mines.some((m) => this.world.foe(m.by, me) && Math.hypot(m.x - x, m.z - z) < 5.5)) cost += weight * 0.7 * this.settings.skill;
       }
-      if (cost < bestCost) { bestCost = cost; best = h; }
+      if (cost < bestCost) { bestCost = cost; best = h; clear = first; }
     }
-    // Turning takes room: slow down when the current course runs into something.
-    this.pace = 1;
-    for (const d of [8, 14, 20]) {
-      const x = me.x + Math.sin(me.heading) * d, z = me.z + Math.cos(me.heading) * d;
-      const solid = obstacleAt(map, x, z, 2, under ? 'divers' : 'boats');
-      if (this.world.depthAt(x, z) < 0.9 || (solid && !(solid.breaks && this.world.config.breaks[solid.breaks]!.ram))) { this.pace = d < 10 ? 0.35 : d < 16 ? 0.6 : 0.85; break; }
-    }
+    // Slow down when even the best way is too tight, because a slow boat turns in less room.
+    this.pace = clear < 10 ? (speed > 9 ? -0.5 : 0.35) : clear < 16 ? 0.35 : clear < 23 ? 0.7 : 1;
     return best;
   }
 

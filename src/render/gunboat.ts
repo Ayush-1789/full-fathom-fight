@@ -15,7 +15,7 @@ function makeCommon() {
   return {
     dark: new THREE.MeshStandardMaterial({ color: '#15181c', metalness: 0.5, roughness: 0.55 }),
     deck: new THREE.MeshStandardMaterial({ color: '#23272c', metalness: 0.1, roughness: 0.95, normalMap: texture('metal_plate_nor', false), normalScale: new THREE.Vector2(0.5, 0.5) }),
-    glass: new THREE.MeshStandardMaterial({ color: '#05080c', metalness: 0.9, roughness: 0.06, envMapIntensity: 1.6 }),
+    glass: new THREE.MeshStandardMaterial({ color: '#3f4d59', metalness: 0.9, roughness: 0.06, envMapIntensity: 1.3 }),
     steel: new THREE.MeshStandardMaterial({ color: '#5d656c', metalness: 0.9, roughness: 0.4 }),
     white2: new THREE.MeshStandardMaterial({ color: '#c9c5ba', roughness: 0.5 }),
     white: glow('#fff0d0', 5),

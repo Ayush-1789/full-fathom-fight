@@ -44,7 +44,9 @@ export class Replay {
     const events = this.tape.filter((t) => t.frame.time > this.at && t.frame.time <= time).flatMap((t) => t.events);
     const passed = time - this.at;
     this.at = time;
-    const i = Math.max(1, this.tape.findIndex((t) => t.frame.time >= time));
+    const found = this.tape.findIndex((t) => t.frame.time >= time);
+    // Rounding can put the end just behind the last picture.
+    const i = found < 0 ? this.tape.length - 1 : Math.max(1, found);
     const a = this.tape[i - 1]!.frame, b = this.tape[i]!.frame;
     const k = Math.min(1, Math.max(0, (time - a.time) / Math.max(1e-6, b.time - a.time)));
     const slide = <T extends { id: number; x: number; z: number; y?: number }>(from: T[], to: T[]) => from.map((s) => {

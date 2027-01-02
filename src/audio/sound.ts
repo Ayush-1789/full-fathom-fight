@@ -48,6 +48,9 @@ export class Sound {
   private bubbleGain!: GainNode;
   private roarGain!: GainNode;
   private rainGain!: GainNode;
+  private rainTone!: BiquadFilterNode;
+  /** Cold places have wind in the air instead of rain. */
+  cold = false;
   private misfire = 0;
   private noise!: AudioBuffer;
   private rev = 0;
@@ -122,6 +125,7 @@ export class Sound {
     high.frequency.value = 2600;
     high.Q.value = 0.35;
     this.rainGain = gain(this.worldGain, 0);
+    this.rainTone = high;
     rain.connect(high).connect(this.rainGain);
     rain.start();
 
@@ -431,7 +435,11 @@ export class Sound {
     }
     const t = this.ctx.currentTime;
     this.roarGain.gain.setTargetAtTime(Math.max(sea * 1.1, storm ? 0.16 + 0.07 * Math.sin(t * 0.7) : 0), t, 0.15);
-    this.rainGain.gain.setTargetAtTime(storm ? 0.10 + 0.03 * Math.sin(t * 0.43) : 0, t, 0.4);
+    // Snow makes no sound, but the wind that carries it howls up and down.
+    const gust = Math.sin(t * 0.43) * 0.6 + Math.sin(t * 1.13) * 0.4;
+    this.rainGain.gain.setTargetAtTime(this.cold ? (storm ? 0.20 + 0.09 * gust : 0.045 + 0.02 * gust) : storm ? 0.10 + 0.03 * Math.sin(t * 0.43) : 0, t, 0.4);
+    this.rainTone.frequency.setTargetAtTime(this.cold ? 620 + 260 * gust : 2600, t, 0.5);
+    this.rainTone.Q.setTargetAtTime(this.cold ? 1.6 : 0.35, t, 0.5);
     const speed = Math.hypot(b.vx, b.vz) / 24.5;
     const under = isUnder(b);
     const heat = under ? 0 : b.boostTime > 0 ? 1 : b.drifting ? 0.8 : clamp((speed - 0.55) * 1.4, 0, 0.6);

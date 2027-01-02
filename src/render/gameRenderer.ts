@@ -92,7 +92,7 @@ export class GameRenderer {
     this.renderer.shadowMap.autoUpdate = false;
     container.append(this.renderer.domElement);
 
-    this.weather = new Weather(world, this.scene, phone ? 2048 : 4096);
+    this.weather = new Weather(world, this.scene, phone ? 2048 : 4096, phone ? 0.7 : 1);
 
     this.water = new Water(world.config.map, world.config.sea, world.config.match, world.phases);
     this.arsenal = new Arsenal(world);
@@ -194,14 +194,23 @@ export class GameRenderer {
     this.rig.camera.updateProjectionMatrix();
   }
 
+  /** Takes a boat away for good, and gives its memory on the graphics chip back. */
+  private scrap(v: BoatView): void {
+    this.scene.remove(v.group);
+    v.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      for (const m of [o.material].flat() as THREE.Material[]) m.dispose();
+    });
+  }
+
   private view({ id, type }: BoatState): BoatView {
     let v = this.boats.get(id);
     // The player's own boat keeps its colours in a team.
     const color = id === this.me ? captainColor(id) : colorOf(this.world, id);
     const look = lookOf(id);
     if (v && (v.type !== type || v.color !== color || v.look !== look)) {
-      this.scene.remove(v.group);
-      v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+      this.scrap(v);
       v = undefined;
     }
     if (!v) {
@@ -244,7 +253,7 @@ export class GameRenderer {
   setMe(id: number): void {
     if (id === this.me) return;
     this.me = id;
-    for (const v of this.boats.values()) this.scene.remove(v.group);
+    for (const v of this.boats.values()) this.scrap(v);
     this.boats.clear();
   }
 

@@ -690,6 +690,7 @@ function frame(now: number): void {
   const torpedo = mode === 'playing' || mode === 'paused' ? hud.update(view, dt) : null;
   if (mode === 'playing' && !tutorial) radio.update(view, dt, torpedo);
   hud.guide(view, tutorial?.guide() ?? null);
+  sound.cold = renderer.weather.snowing && !menu;
   sound.update(boat, player.throttle, dt, torpedo, roar(boat, view.time), config.boats[boat.type].health, renderer.weather.storm && !menu,
     mode === 'playing' && !tutorial ? tension(boat, config.boats[boat.type].health, STREAK, world.timed && world.matchTime >= config.match.rush.at) : 0);
 }
