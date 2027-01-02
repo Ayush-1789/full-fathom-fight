@@ -101,7 +101,7 @@ export const underwater = (position: string) => `#include <fog_fragment>
   float sunk = uTide - 1.3 - ${position}.y;
   if (sunk > 0. && ${position}.z < uDry) {
     float seen = length(${position} - cameraPosition) * sunk / max(cameraPosition.y - ${position}.y, .1);
-    gl_FragColor.rgb = mix(vec3(.010, .058, .068) * (1. - uNight * .85), gl_FragColor.rgb, exp(-seen * .16));
+    gl_FragColor.rgb = mix(vec3(.010, .058, .068) * (1. - uNight * .76), gl_FragColor.rgb, exp(-seen * .16));
   }`;
 
 /** Where the player's boat is. Set every frame. */

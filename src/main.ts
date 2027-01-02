@@ -566,7 +566,11 @@ matchMedia('(orientation: portrait)').addEventListener('change', (e) => { if (e.
 document.addEventListener('click', () => {
   if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'playing' && !online.on) setMode('paused'); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) sound.wake();
+  else if (mode === 'playing' && !online.on) setMode('paused');
+});
+for (const kind of ['pointerup', 'keydown']) window.addEventListener(kind, () => sound.wake(), { passive: true });
 
 /** The key for a new match while it is held, and for how long. One press must not throw a match away. */
 let restartKey = '', restartHeld = 0;

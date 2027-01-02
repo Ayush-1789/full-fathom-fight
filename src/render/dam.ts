@@ -142,8 +142,8 @@ function makeFalls(dam: DamConfig): { group: THREE.Group; update(open: number, l
         vec3 c = mix(vec3(.03, .12, .13), vec3(.74, .80, .84) * (.55 + .7 * s), clamp(white * (.25 + 1.1 * s), 0., 1.));
         float side = smoothstep(0., .05, vUv.x) * smoothstep(1., .95, vUv.x);
         float a = side * mix(.96, smoothstep(.28, .62, s + .1), smoothstep(.45, .95, vUv.y) * .7) * smoothstep(1., .9, vUv.y);
-        c *= mix(1., .16 + uFlash.w * .6, uNight);
-        c = mix(c, vec3(.52, .58, .66) * mix(1., .1, uNight), 1. - exp(-vFar * .0016));
+        c *= mix(1., .25 + uFlash.w * .6, uNight);
+        c = mix(c, vec3(.52, .58, .66) * mix(1., .16, uNight), 1. - exp(-vFar * .0016));
         // It thins out while the gate comes down.
         gl_FragColor = vec4(c, a * smoothstep(1. - uOpen * 1.6, 1.3 - uOpen * 1.6, s + .05));
       }`,

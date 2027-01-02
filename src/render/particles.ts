@@ -102,7 +102,7 @@ export class Particles {
         ${NOISE_GLSL}
         #define n gn
         void main(){
-          float r = length(vP), day = mix(1., .20 + uFlash.w * .7, uNight);
+          float r = length(vP), day = mix(1., .30 + uFlash.w * .7, uNight);
           if (vLook > 4.5 && vLook < 6.5) {
             vec4 t = mix(texture2D(uFire, vFilm.xy), texture2D(uFire, vFilm.zw), vMore.x);
             if (vLook > 5.5) { gl_FragColor = vec4(t.rgb * 3.6 * vTint.a, t.a * vTint.a * .75); return; }

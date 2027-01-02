@@ -11,7 +11,7 @@ const DAY: Record<string, Look> = {
   oil: { sun: '#ff9f55', sunPower: 4.4, sky: 0.85, fog: '#a08468', fogAmount: 0.0022, haze: 520, tint: [1.16, 0.93, 0.7, 0.66] },
   dam: { sun: '#ffdcb4', sunPower: 4, sky: 1.05, fog: '#93a7bb', fogAmount: 0.00085, haze: 1300, tint: [0.94, 1.02, 1.1, 0.4] },
 };
-const STORM: Look = { sun: '#8fa8d8', sunPower: 0.32, sky: 0.17, fog: '#05080d', fogAmount: 0.0034, haze: 330, tint: [1, 1, 1, 0] };
+const STORM: Look = { sun: '#9db4e4', sunPower: 0.8, sky: 0.29, fog: '#0a111b', fogAmount: 0.003, haze: 360, tint: [1, 1, 1, 0] };
 const DROPS = 1500, BOX = 34;
 /** Snowflakes on a calm day, and in a storm. */
 const FLAKES = { day: 3200, storm: 6500 };

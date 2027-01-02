@@ -69,6 +69,9 @@ function alpine(map: MapConfig, x: number, z: number): number {
   if (far > 18) {
     const high = smoothstep(18, 320, far);
     h += high * ((ridge(x / 230 + 7, z / 230) - 0.45) * 190 + (ridge(x / 97, z / 97 + 3) - 0.5) * 85) + smoothstep(18, 90, far) * ((ridge(x / 41, z / 41) - 0.5) * 17 + (ridge(x / 17, z / 17) - 0.5) * 6);
+    // Gullies and broken edges on the high peaks. Without them they are smooth pyramids.
+    const cut = smoothstep(90, 260, far);
+    if (cut > 0) h += cut * ((ridge(x / 58 + h / 210, z / 58 + 2) - 0.55) * 42 + (ridge(x / 27 + 4, z / 27 - h / 130) - 0.5) * 17);
   }
   return h;
 }
@@ -120,7 +123,7 @@ function seat(geometry: THREE.BufferGeometry, place: THREE.Matrix4, ground: (x: 
 
 /** Everything beyond the detailed ground, with cells that grow towards the horizon. */
 function makeMountains(map: MapConfig, half: number): THREE.BufferGeometry {
-  const inner = 28, outer = 34, reach = 1500;
+  const inner = 28, outer = 62, reach = 1500;
   const line = [...Array.from({ length: outer }, (_, i) => -half + 3 - (reach - half) * (1 - i / outer) ** 1.7), ...Array.from({ length: inner + 1 }, (_, i) => (half - 3) * ((i / inner) * 2 - 1)), ...Array.from({ length: outer }, (_, i) => half - 3 + (reach - half) * ((i + 1) / outer) ** 1.7)];
   const pos: number[] = [], index: number[] = [], n = line.length;
   // The rim lies a little below the detailed ground, so no gap shows between them.
@@ -186,7 +189,12 @@ export function makeTerrain(map: MapConfig, snow = false): THREE.Group {
         float gy = vWp.z > uDry ? max(vWp.y, 0.) + 4. : vWp.y;
         vec3 wn = normalize(vWn);
         vec3 w = pow(abs(wn), vec3(5.)); w /= w.x + w.y + w.z;
-        vec3 rock = sides(uRock, vWp / 7., w) * .62 + sides(uRock, vWp / 23., w) * .38;
+        vec3 rock;
+        if (uAlp > .5) {
+          // Mountains show the picture many times above each other. Folded layers, and a second look at another size, hide that.
+          vec3 rp = vWp + (vec3(tn(vWp.zx / 67.), tn(vWp.xz / 59. + 5.), tn(vWp.xz / 71. + 9.)) - .5) * vec3(40., 54., 40.);
+          rock = sides(uRock, rp / 9., w) * .36 + sides(uRock, rp.zyx / 31. + .37, w.zyx) * .30 + sides(uRock, rp / 97., w) * .34;
+        } else rock = sides(uRock, vWp / 7., w) * .62 + sides(uRock, vWp / 23., w) * .38;
         rock *= vec3(.80, .80, .84);
         rock = mix(vec3(dot(rock, vec3(.33))), rock, .5);
         if (uAlp > .5) rock = mix(vec3(dot(rock, vec3(.33))), rock, .45) * vec3(.80, .84, .88) * (.72 + .5 * tn(vWp.xy / 19. + vWp.z / 23.));

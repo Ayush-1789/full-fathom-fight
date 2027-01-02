@@ -306,7 +306,7 @@ export class Water {
           float light = 1.;
           vec3 warm = vec3(0.);
           if (uNight > 0.) {
-            light = mix(1., .16 + uFlash.w * .75, uNight);
+            light = mix(1., .25 + uFlash.w * .75, uNight);
             vec2 lp = p - uBeam.xy; float ld = length(lp);
             float off = abs(mod(atan(lp.x, lp.y) - uBeam.z + 1.5707963, 3.1415927) - 1.5707963);
             warm += vec3(1., .86, .62) * uBeam.w * smoothstep(uBeamB.x * 1.25, uBeamB.x * .55, off) * smoothstep(uBeamB.y * 1.1, uBeamB.y * .55, ld) * smoothstep(2., 12., ld);

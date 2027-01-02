@@ -19,6 +19,7 @@ export interface SoundSettings { music: number; effects: number; voices: number;
 export class Sound {
   readonly settings: SoundSettings = { music: 0.6, effects: 0.8, voices: 0.9, muted: false };
   private ctx: AudioContext | null = null;
+  private paused = false;
   private readonly clips = new Map<Clip, AudioBuffer>();
   private master!: GainNode;
   private musicGain!: GainNode;
@@ -81,7 +82,7 @@ export class Sound {
 
   /** Browsers only allow sound after a click or key press, so call this from one. */
   async start(): Promise<void> {
-    if (this.ctx) return;
+    if (this.ctx) return this.wake();
     const ctx = (this.ctx = new AudioContext());
     const gain = (to: AudioNode, value: number) => {
       const g = ctx.createGain();
@@ -192,8 +193,14 @@ export class Sound {
   }
 
   setPaused(paused: boolean): void {
+    this.paused = paused;
     if (!this.ctx) return;
     void (paused ? this.ctx.suspend() : this.ctx.resume());
+  }
+
+  /** A phone call or another app can stop the sound. The next touch, or coming back to the page, starts it again. */
+  wake(): void {
+    if (this.ctx && !this.paused && this.ctx.state !== 'running') void this.ctx.resume().catch(() => { /* The next touch tries again. */ });
   }
 
   private loop(name: Clip, to: AudioNode): void {

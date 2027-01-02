@@ -34,7 +34,7 @@ export const SKY_GLSL = `
     c += vec3(1., .50, .18) * pow(s, 14.) * .08 + vec3(1., .62, .28) * pow(s, 260.) * .9;
     c = mix(c, vec3(dot(c, vec3(.3, .5, .2))) * uTint.rgb, uTint.a);
     if (uNight > 0.) {
-      vec3 dark = mix(vec3(.007, .011, .018), vec3(.034, .046, .064), smoothstep(.02, .75, cloud));
+      vec3 dark = mix(vec3(.013, .020, .032), vec3(.058, .078, .108), smoothstep(.02, .75, cloud));
       float near = max(dot(normalize(vec3(d.x, .0001, d.z)), uFlash.xyz), 0.);
       dark += uFlash.w * vec3(.42, .52, .86) * (.10 + cloud * .5) * (.16 + pow(near, 5.));
       c = mix(c, dark, uNight);
@@ -84,7 +84,7 @@ export async function loadSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene)
             c += uFlash.w * uNight * vec3(.36, .46, .80) * smoothstep(.35, .8, f) * (.05 + .7 * pow(near, 7.));
           }
           // Below the horizon you only ever see it through water.
-          c = mix(c, vec3(.010, .058, .068) * (1. - uNight * .85), smoothstep(-.01, -.04, d.y));
+          c = mix(c, vec3(.010, .058, .068) * (1. - uNight * .76), smoothstep(-.01, -.04, d.y));
           gl_FragColor = vec4(c, 1.); }`,
     }),
   );
@@ -122,7 +122,7 @@ export function makeHills(): THREE.Mesh {
     fragmentShader: `varying float vFade; varying vec3 vP; ${SKY_GLSL}
       void main(){ vec3 sky = skyColor(vec3(normalize(vP.xz), .03).xzy, 5.);
         float low = 1. - smoothstep(0., 60., vP.y);
-        gl_FragColor = vec4(mix(vec3(.030, .040, .060) * (1. - uNight * .85), sky, clamp(vFade + low * .14, 0., 1.)), 1.); }`,
+        gl_FragColor = vec4(mix(vec3(.030, .040, .060) * (1. - uNight * .76), sky, clamp(vFade + low * .14, 0., 1.)), 1.); }`,
   }));
   m.frustumCulled = false;
   return m;
